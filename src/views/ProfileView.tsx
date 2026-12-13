@@ -71,6 +71,7 @@ export const ProfileView: React.FC = () => {
     googleUser,
     isGoogleTokenValid,
     syncingGoogle,
+    googleSyncError,
     lastSyncedAt,
     effectiveGoogleClientId,
     signInWithGoogle,
@@ -270,6 +271,37 @@ export const ProfileView: React.FC = () => {
 
         {/* Primary 1-Tap Google YouTube Login & Cloud Sync Actions */}
         <div className="pt-2 border-t border-white/[0.07] space-y-3">
+          {googleSyncError && (
+            <div className="p-3 rounded-2xl bg-[#ee272b]/15 border border-[#ee272b]/35 space-y-1.5">
+              <p className="text-xs font-bold text-[#ff7c80]">
+                Chi tiết lỗi từ Google YouTube API:
+              </p>
+              <p className="text-[11.5px] text-[#ffd0d2] break-words leading-relaxed">
+                {googleSyncError}
+              </p>
+              {(/not been used|disabled|accessNotConfigured/i.test(googleSyncError) && (
+                <a
+                  href="https://console.cloud.google.com/apis/library/youtube.googleapis.com?project=1005270572984"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-block mt-1 text-xs font-semibold text-[#38a8ff] underline"
+                >
+                  → Bấm vào đây để bật YouTube Data API v3 trên Google Cloud
+                </a>
+              )) ||
+                (/channelNotFound/i.test(googleSyncError) && (
+                  <a
+                    href="https://www.youtube.com/create_channel"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-block mt-1 text-xs font-semibold text-[#38a8ff] underline"
+                  >
+                    → Tài khoản này chưa tạo kênh YouTube, bấm vào đây để khởi tạo kênh
+                  </a>
+                ))}
+            </div>
+          )}
+
           {googleUser ? (
             <div className="flex flex-wrap items-center gap-2">
               {isGoogleTokenValid ? (

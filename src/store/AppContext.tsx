@@ -211,6 +211,7 @@ interface AppContextValue {
   isGoogleTokenValid: boolean;
   googlePlaylists: PlaylistItem[];
   syncingGoogle: boolean;
+  googleSyncError: string | null;
   lastSyncedAt: number | null;
   effectiveGoogleClientId: string;
   signInWithGoogle: (overrideClientId?: string) => void;
@@ -308,6 +309,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     readStorage<PlaylistItem[]>(STORAGE_KEYS.googlePlaylists, [])
   );
   const [syncingGoogle, setSyncingGoogle] = useState(false);
+  const [googleSyncError, setGoogleSyncError] = useState<string | null>(null);
 
   const [cloudAccount, setCloudAccount] = useState<CloudAccount | null>(() =>
     readStorage<CloudAccount | null>(STORAGE_KEYS.cloudAccount, null)
@@ -534,22 +536,53 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   );
 
   const syncYouTubeAccount = useCallback(
-    async (tokenOverride?: string) => {
+    async (tokenOverride?: string, expiresAtOverride?: number) => {
       const token = tokenOverride || googleAuth.accessToken;
       if (!token) {
         showToast('Vui lòng đăng nhập Google để đồng bộ YouTube');
         return;
       }
       setSyncingGoogle(true);
+      setGoogleSyncError(null);
+
       try {
-        const [profile, ytPlaylists, ytSubs, ytLiked] = await Promise.all([
-          fetchGoogleUserProfile(token).catch(() => googleAuth.user),
-          fetchMyYouTubePlaylists(token),
+        // Step 1: Fetch Google profile FIRST and persist immediately so login ALWAYS sticks
+        let profile = googleAuth.user;
+        try {
+          profile = await fetchGoogleUserProfile(token);
+        } catch (profileErr: any) {
+          if (profileErr?.message === 'TOKEN_EXPIRED') {
+            throw profileErr;
+          }
+          // Continue even if userinfo had a hiccup
+        }
+
+        if (profile) {
+          setGoogleAuth((prev) => ({
+            ...prev,
+            accessToken: token,
+            expiresAt: expiresAtOverride || prev.expiresAt,
+            user: profile,
+          }));
+          if (profile.name) {
+            setSettings((prev) => ({ ...prev, displayName: profile!.name }));
+          }
+        }
+
+        // Step 2: Fetch YouTube Playlists, Subscriptions, Liked Videos independently
+        let playlistErrMsg: string | null = null;
+        const [ytPlaylists, ytSubs, ytLiked] = await Promise.all([
+          fetchMyYouTubePlaylists(token).catch((e: any) => {
+            playlistErrMsg = e?.message || 'Không thể tải playlist từ YouTube Data API v3';
+            return null;
+          }),
           fetchMySubscriptions(token).catch(() => [] as SubscribedChannel[]),
           fetchMyLikedVideos(token).catch(() => [] as VideoItem[]),
         ]);
 
-        setGooglePlaylists(ytPlaylists);
+        if (ytPlaylists !== null) {
+          setGooglePlaylists(ytPlaylists);
+        }
 
         if (ytSubs.length > 0) {
           setSubscriptions((prev) => {
@@ -569,24 +602,28 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         setGoogleAuth((prev) => ({
           ...prev,
           accessToken: token,
+          expiresAt: expiresAtOverride || prev.expiresAt,
           user: profile || prev.user,
-          lastSyncedAt: now,
+          lastSyncedAt: ytPlaylists !== null ? now : prev.lastSyncedAt,
         }));
-        if (profile?.name) {
-          setSettings((prev) => ({ ...prev, displayName: profile.name }));
-        }
 
-        showToast(
-          `Đã đồng bộ ${ytPlaylists.length} playlist${
-            ytSubs.length ? `, ${ytSubs.length} kênh` : ''
-          } từ YouTube`
-        );
+        if (playlistErrMsg) {
+          setGoogleSyncError(playlistErrMsg);
+          showToast('Đã đăng nhập Google nhưng chưa đọc được Playlist YouTube — xem chi tiết trong tab Tôi');
+        } else {
+          const count = ytPlaylists?.length || 0;
+          showToast(
+            `Đã đồng bộ ${count} playlist${ytSubs.length ? `, ${ytSubs.length} kênh` : ''} từ YouTube`
+          );
+        }
       } catch (err: any) {
         if (err?.message === 'TOKEN_EXPIRED') {
           setGoogleAuth((prev) => ({ ...prev, accessToken: '', expiresAt: 0 }));
+          setGoogleSyncError('Phiên đăng nhập Google đã hết hạn, vui lòng bấm Làm mới phiên Google.');
           showToast('Phiên đăng nhập Google đã hết hạn, vui lòng đăng nhập lại');
         } else {
-          showToast(`Lỗi đồng bộ YouTube: ${err?.message || 'Không xác định'}`);
+          setGoogleSyncError(err?.message || 'Không thể kết nối tới Google API');
+          showToast(`Lỗi kết nối Google: ${err?.message || 'Không xác định'}`);
         }
       } finally {
         setSyncingGoogle(false);
@@ -600,9 +637,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const oauthResult = consumeGoogleOAuthHash();
     if (!oauthResult) return;
 
+    setActiveTabState('profile');
+
     if (oauthResult.error || !oauthResult.accessToken) {
+      const errMsg = `Đăng nhập Google không thành công (${oauthResult.error || 'thiếu token'})`;
+      setGoogleSyncError(errMsg);
       if (oauthResult.error !== 'access_denied') {
-        showToast(`Đăng nhập Google không thành công (${oauthResult.error || 'lỗi'})`);
+        showToast(errMsg);
       }
       return;
     }
@@ -614,7 +655,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       expiresAt,
     }));
     showToast('Đang đồng bộ Playlist & tài khoản YouTube...');
-    syncYouTubeAccount(oauthResult.accessToken);
+    syncYouTubeAccount(oauthResult.accessToken, expiresAt);
   }, []);
 
   const signInWithGoogle = useCallback(
@@ -639,6 +680,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const signOutGoogle = useCallback(() => {
     setGoogleAuth({ accessToken: '', expiresAt: 0, user: null, lastSyncedAt: null });
     setGooglePlaylists([]);
+    setGoogleSyncError(null);
     showToast('Đã đăng xuất tài khoản Google');
   }, [showToast]);
 
@@ -1230,6 +1272,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         isGoogleTokenValid,
         googlePlaylists,
         syncingGoogle,
+        googleSyncError,
         lastSyncedAt: googleAuth.lastSyncedAt,
         effectiveGoogleClientId,
         signInWithGoogle,

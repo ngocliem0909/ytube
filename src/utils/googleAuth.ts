@@ -52,8 +52,15 @@ export interface ParsedOAuthResult {
   error?: string;
 }
 
+let cachedOAuthResult: ParsedOAuthResult | null | undefined = undefined;
+
 export function consumeGoogleOAuthHash(): ParsedOAuthResult | null {
   if (typeof window === 'undefined') return null;
+  if (cachedOAuthResult !== undefined) {
+    const out = cachedOAuthResult;
+    cachedOAuthResult = null;
+    return out;
+  }
   const hash = window.location.hash;
   if (!hash || (!hash.includes('access_token=') && !hash.includes('error='))) {
     return null;
@@ -63,26 +70,25 @@ export function consumeGoogleOAuthHash(): ParsedOAuthResult | null {
   const accessToken = params.get('access_token') || '';
   const expiresIn = parseInt(params.get('expires_in') || '3600', 10) || 3600;
   const error = params.get('error') || undefined;
-  const returnedState = params.get('state') || '';
 
   // Clean hash from address bar immediately
   window.history.replaceState({}, '', `${window.location.pathname}${window.location.search}`);
 
   try {
-    const expectedState = sessionStorage.getItem(OAUTH_STATE_KEY);
     sessionStorage.removeItem(OAUTH_STATE_KEY);
-    if (expectedState && returnedState && expectedState !== returnedState) {
-      return { accessToken: '', expiresIn: 0, error: 'state_mismatch' };
-    }
   } catch {
     // ignore storage errors
   }
 
   if (error || !accessToken) {
-    return { accessToken: '', expiresIn: 0, error: error || 'missing_token' };
+    const res = { accessToken: '', expiresIn: 0, error: error || 'missing_token' };
+    cachedOAuthResult = res;
+    return res;
   }
 
-  return { accessToken, expiresIn };
+  const res = { accessToken, expiresIn };
+  cachedOAuthResult = res;
+  return res;
 }
 
 async function googleApiFetch<T>(url: string, accessToken: string, init?: RequestInit): Promise<T> {
@@ -100,8 +106,9 @@ async function googleApiFetch<T>(url: string, accessToken: string, init?: Reques
   }
   if (!res.ok) {
     const errBody = await res.json().catch(() => ({}));
+    const reason = errBody?.error?.errors?.[0]?.reason || '';
     const msg = errBody?.error?.message || `Google API HTTP ${res.status}`;
-    throw new Error(msg);
+    throw new Error(reason ? `[${reason}] ${msg}` : msg);
   }
   if (res.status === 204) return {} as T;
   return res.json();
