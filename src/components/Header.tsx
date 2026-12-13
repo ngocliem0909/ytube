@@ -59,7 +59,7 @@ export const Header: React.FC = () => {
   };
 
   return (
-    <header className="sticky top-0 z-30 bg-[#0b0c10]/85 backdrop-blur-xl border-b border-white/[0.04] pt-[env(safe-area-inset-top)]">
+    <header className="sticky top-0 z-30 bg-[#0b0c10] border-b border-white/[0.06] pt-[env(safe-area-inset-top)]">
       <div className="max-w-7xl mx-auto px-4 h-14 flex items-center justify-between gap-4">
         <YTubeLogo onClick={goHome} />
 
