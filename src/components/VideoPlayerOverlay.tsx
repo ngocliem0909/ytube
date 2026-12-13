@@ -7,6 +7,7 @@ import {
   Clock,
   Compass,
   ExternalLink,
+  EyeOff,
   Gauge,
   Headphones,
   Heart,
@@ -17,10 +18,13 @@ import {
   Play,
   Repeat,
   Repeat1,
+  RotateCcw,
+  RotateCw,
   Share2,
   Shuffle,
   SkipBack,
   SkipForward,
+  Video,
   X,
 } from 'lucide-react';
 import { api } from '../api';
@@ -132,9 +136,14 @@ export const VideoPlayerOverlay: React.FC = () => {
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
   const [needsTapToPlay, setNeedsTapToPlay] = useState(false);
+  const [audioMode, setAudioMode] = useState(false);
+  const [oledDimMode, setOledDimMode] = useState(false);
   const [dragY, setDragY] = useState(0);
   const [isDragging, setIsDragging] = useState(false);
   const [controlsUnlocked, setControlsUnlocked] = useState(false);
+
+  const wakeLockRef = useRef<any>(null);
+  const lastDimTapRef = useRef<number>(0);
 
   const overlayScrollRef = useRef<HTMLDivElement | null>(null);
   const videoGestureRef = useRef<HTMLDivElement | null>(null);
@@ -550,6 +559,7 @@ export const VideoPlayerOverlay: React.FC = () => {
   // Periodically sync playback progress into Watch History & OS Lock Screen scrubber
   useEffect(() => {
     if (!activeVideo) return;
+    let tick = 0;
     const interval = setInterval(() => {
       const p = playerRef.current;
       if (!p || typeof p.getCurrentTime !== 'function') return;
@@ -561,15 +571,63 @@ export const VideoPlayerOverlay: React.FC = () => {
           setDuration(dur);
           updateMediaSessionPosition(cur, dur, playbackSpeed);
         }
-        if (cur > 3 && activeVideoRef.current) {
+        tick += 1;
+        if (tick % 3 === 0 && cur > 3 && activeVideoRef.current) {
           recordRef.current(activeVideoRef.current, cur, dur);
         }
       } catch {
         // ignore
       }
-    }, 3000);
+    }, audioMode ? 1000 : 3000);
     return () => clearInterval(interval);
-  }, [activeVideo?.id, playbackSpeed]);
+  }, [activeVideo?.id, playbackSpeed, audioMode]);
+
+  // Keep Screen Wake Lock active while in Audio / OLED Dim mode so music never cuts out
+  useEffect(() => {
+    if (!activeVideo || (!audioMode && !oledDimMode)) {
+      if (wakeLockRef.current) {
+        wakeLockRef.current.release?.().catch(() => {});
+        wakeLockRef.current = null;
+      }
+      return;
+    }
+    let cancelled = false;
+    const acquire = async () => {
+      try {
+        if ('wakeLock' in navigator && (navigator as any).wakeLock?.request) {
+          const lock = await (navigator as any).wakeLock.request('screen');
+          if (cancelled) {
+            lock.release?.().catch(() => {});
+          } else {
+            wakeLockRef.current = lock;
+          }
+        }
+      } catch {
+        // ignore unsupported or battery-saver denial
+      }
+    };
+    acquire();
+    const onVis = () => {
+      if (!document.hidden && (audioMode || oledDimMode)) acquire();
+    };
+    document.addEventListener('visibilitychange', onVis);
+    return () => {
+      cancelled = true;
+      document.removeEventListener('visibilitychange', onVis);
+      if (wakeLockRef.current) {
+        wakeLockRef.current.release?.().catch(() => {});
+        wakeLockRef.current = null;
+      }
+    };
+  }, [activeVideo?.id, audioMode, oledDimMode]);
+
+  // Close Audio / OLED mode cleanly if player is closed or minimized
+  useEffect(() => {
+    if (!activeVideo || playerMinimized) {
+      setAudioMode(false);
+      setOledDimMode(false);
+    }
+  }, [activeVideo, playerMinimized]);
 
   // Sleep Timer countdown
   useEffect(() => {
@@ -693,10 +751,44 @@ export const VideoPlayerOverlay: React.FC = () => {
     };
   }, [activeVideo?.id, playerMinimized, controlsUnlocked, isPlaying, setPlayerMinimized]);
 
-  const v = activeVideo ? detail || activeVideo : null;
+  const v = activeVideo
+    ? {
+        ...activeVideo,
+        ...(detail || {}),
+        channelName:
+          detail?.channelName && detail.channelName !== 'YouTube'
+            ? detail.channelName
+            : activeVideo.channelName,
+        channelAvatar: detail?.channelAvatar || activeVideo.channelAvatar,
+        channelId: detail?.channelId || activeVideo.channelId,
+      }
+    : null;
   const liked = v ? isLiked(v.id) : false;
   const inWatchLater = v ? isWatchLater(v.id) : false;
   const subscribed = v ? isSubscribed(v.channelId) : false;
+
+  const formatClockTime = (secs: number) => {
+    const s = Math.max(0, Math.floor(secs));
+    const h = Math.floor(s / 3600);
+    const m = Math.floor((s % 3600) / 60);
+    const r = s % 60;
+    if (h > 0) return `${h}:${String(m).padStart(2, '0')}:${String(r).padStart(2, '0')}`;
+    return `${m}:${String(r).padStart(2, '0')}`;
+  };
+
+  const handleSkipNext = () => {
+    const hasNextInQueue =
+      queue.length > 1 && (queueIndex + 1 < queue.length || shuffle || repeatMode !== 'off');
+    if (hasNextInQueue) {
+      playNext();
+    } else if (detail?.related && detail.related.length > 0) {
+      const keepMin = playerMinimized;
+      playVideo(detail.related[0], detail.related, 0);
+      if (keepMin) setPlayerMinimized(true);
+    } else {
+      playNext();
+    }
+  };
 
   const togglePlayPause = () => {
     const p = playerRef.current;
@@ -1152,18 +1244,14 @@ export const VideoPlayerOverlay: React.FC = () => {
 
                   <button
                     onClick={() => {
-                      const next = !settings.backgroundPlayback;
-                      updateSettings({ backgroundPlayback: next });
-                      if (next && isPlaying) startBackgroundKeepAlive();
-                      else if (!next) pauseBackgroundKeepAlive();
-                      showToast(
-                        next
-                          ? 'Đã bật phát nhạc nền & điều khiển màn hình khóa'
-                          : 'Đã tắt chế độ phát nhạc nền'
-                      );
+                      if (!settings.backgroundPlayback) {
+                        updateSettings({ backgroundPlayback: true });
+                      }
+                      if (isPlaying) startBackgroundKeepAlive();
+                      setAudioMode(true);
                     }}
                     className={`shrink-0 flex items-center gap-1.5 px-3.5 py-2 rounded-full text-[13px] font-medium transition cursor-pointer ${
-                      settings.backgroundPlayback
+                      audioMode || settings.backgroundPlayback
                         ? 'bg-[#1d9bf0]/20 text-[#38a8ff] border border-[#1d9bf0]/40'
                         : 'pill-glass text-white'
                     }`}
@@ -1312,17 +1400,7 @@ export const VideoPlayerOverlay: React.FC = () => {
                 {isPlaying ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4 ml-0.5" />}
               </button>
               <button
-                onClick={() => {
-                  const hasNextInQueue = queue.length > 1 && (queueIndex + 1 < queue.length || shuffle || repeatMode !== 'off');
-                  if (hasNextInQueue) {
-                    playNext();
-                  } else if (detail?.related && detail.related.length > 0) {
-                    playVideo(detail.related[0], detail.related, 0);
-                    setPlayerMinimized(true);
-                  } else {
-                    playNext();
-                  }
-                }}
+                onClick={handleSkipNext}
                 className="w-8 h-8 rounded-full hover:bg-white/10 flex items-center justify-center text-white/85 hover:text-white active:scale-95 transition cursor-pointer"
                 aria-label="Qua bài"
                 title="Qua bài"
@@ -1416,6 +1494,220 @@ export const VideoPlayerOverlay: React.FC = () => {
           </div>
         )}
       </div>
+
+      {/* Full-Screen Audio & Background Music Mode Overlay (keeps YouTube iframe running seamlessly underneath!) */}
+      {v && !playerMinimized && audioMode && !oledDimMode && (
+        <div className="fixed inset-0 z-[55] bg-[#0b0c10] flex flex-col overflow-hidden">
+          {/* Blurred Album Art Ambient Backdrop */}
+          <div className="absolute inset-0 pointer-events-none overflow-hidden">
+            <img
+              src={v.thumbnail}
+              alt=""
+              className="w-full h-full object-cover scale-125 blur-3xl opacity-30"
+            />
+            <div className="absolute inset-0 bg-gradient-to-b from-black/60 via-[#0b0c10]/85 to-[#0b0c10]" />
+          </div>
+
+          {/* Top Bar */}
+          <div className="relative z-10 flex items-center justify-between px-4 pt-[calc(env(safe-area-inset-top)+12px)] pb-3">
+            <button
+              onClick={() => setAudioMode(false)}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white/[0.1] hover:bg-white/[0.16] text-xs font-semibold text-white cursor-pointer"
+            >
+              <Video className="w-3.5 h-3.5 text-[#38a8ff]" />
+              <span>Xem Video</span>
+            </button>
+
+            <span className="text-[11px] font-bold uppercase tracking-widest text-[#38a8ff] flex items-center gap-1.5">
+              <Headphones className="w-3.5 h-3.5" />
+              Chế độ Nhạc nền
+            </span>
+
+            <button
+              onClick={() => {
+                setAudioMode(false);
+                setPlayerMinimized(true);
+              }}
+              className="w-8 h-8 rounded-full bg-white/[0.1] hover:bg-white/[0.16] flex items-center justify-center text-white cursor-pointer"
+              aria-label="Thu nhỏ"
+            >
+              <ChevronDown className="w-4 h-4" />
+            </button>
+          </div>
+
+          {/* Main Audio Player Body */}
+          <div className="relative z-10 flex-1 flex flex-col items-center justify-center px-6 max-w-md w-full mx-auto gap-5">
+            {/* Album Cover Art */}
+            <div className="w-full max-w-[300px] aspect-square rounded-3xl overflow-hidden shadow-2xl shadow-black/70 ring-1 ring-white/15 bg-[#151722] relative">
+              <img src={v.thumbnail} alt={v.title} className="w-full h-full object-cover" />
+              {isPlaying && (
+                <div className="absolute bottom-3 right-3 px-2.5 py-1 rounded-full bg-black/70 backdrop-blur-md text-[11px] font-semibold text-[#38a8ff] flex items-center gap-1.5">
+                  <span className="w-2 h-2 rounded-full bg-[#38a8ff] animate-pulse" />
+                  Đang phát
+                </div>
+              )}
+            </div>
+
+            {/* Title & Channel */}
+            <div className="w-full text-center space-y-1">
+              <h2 className="text-[17px] font-bold text-white line-clamp-2 leading-snug">
+                {v.title}
+              </h2>
+              <p className="text-sm text-[#9ba0ae] truncate">{v.channelName}</p>
+            </div>
+
+            {/* Live Interactive Scrubber */}
+            <div className="w-full space-y-1.5">
+              <input
+                type="range"
+                min={0}
+                max={Math.max(1, Math.floor(duration || v.durationSeconds || 100))}
+                value={Math.min(Math.floor(currentTime), Math.floor(duration || v.durationSeconds || 100))}
+                onChange={(e) => {
+                  const sec = Number(e.target.value);
+                  setCurrentTime(sec);
+                  try {
+                    playerRef.current?.seekTo(sec, true);
+                  } catch {
+                    // ignore
+                  }
+                }}
+                className="w-full accent-[#1d9bf0] h-1.5 bg-white/20 rounded-full cursor-pointer"
+              />
+              <div className="flex items-center justify-between text-[11.5px] text-[#8e929f] font-medium tabular-nums">
+                <span>{formatClockTime(currentTime)}</span>
+                <span>{formatClockTime(duration || v.durationSeconds || 0)}</span>
+              </div>
+            </div>
+
+            {/* Transport Controls */}
+            <div className="w-full flex items-center justify-between px-1">
+              <button
+                onClick={() => setShuffle(!shuffle)}
+                className={`p-2 rounded-full cursor-pointer ${
+                  shuffle ? 'text-[#38a8ff] bg-[#1d9bf0]/15' : 'text-[#8e929f] hover:text-white'
+                }`}
+                aria-label="Trộn bài"
+              >
+                <Shuffle className="w-5 h-5" />
+              </button>
+
+              <button
+                onClick={playPrev}
+                className="p-2.5 rounded-full text-white hover:bg-white/10 active:scale-95 transition cursor-pointer"
+                aria-label="Bài trước"
+              >
+                <SkipBack className="w-6 h-6" />
+              </button>
+
+              <button
+                onClick={() => seekTo(Math.max(0, currentTime - 15))}
+                className="p-2 rounded-full text-[#c7cbd6] hover:text-white cursor-pointer"
+                aria-label="Lùi 15 giây"
+              >
+                <RotateCcw className="w-5 h-5" />
+              </button>
+
+              <button
+                onClick={togglePlayPause}
+                className="w-16 h-16 rounded-full pill-active-blue flex items-center justify-center text-white shadow-xl shadow-[#1d9bf0]/35 active:scale-95 transition cursor-pointer"
+                aria-label={isPlaying ? 'Tạm dừng' : 'Phát'}
+              >
+                {isPlaying ? (
+                  <Pause className="w-7 h-7 fill-white" />
+                ) : (
+                  <Play className="w-7 h-7 fill-white ml-0.5" />
+                )}
+              </button>
+
+              <button
+                onClick={() => seekTo(currentTime + 15)}
+                className="p-2 rounded-full text-[#c7cbd6] hover:text-white cursor-pointer"
+                aria-label="Tua 15 giây"
+              >
+                <RotateCw className="w-5 h-5" />
+              </button>
+
+              <button
+                onClick={handleSkipNext}
+                className="p-2.5 rounded-full text-white hover:bg-white/10 active:scale-95 transition cursor-pointer"
+                aria-label="Qua bài"
+              >
+                <SkipForward className="w-6 h-6" />
+              </button>
+
+              <button
+                onClick={cycleRepeatMode}
+                className={`p-2 rounded-full cursor-pointer ${
+                  repeatMode !== 'off' ? 'text-[#38a8ff] bg-[#1d9bf0]/15' : 'text-[#8e929f] hover:text-white'
+                }`}
+                aria-label="Lặp lại"
+              >
+                {repeatMode === 'one' ? (
+                  <Repeat1 className="w-5 h-5" />
+                ) : (
+                  <Repeat className="w-5 h-5" />
+                )}
+              </button>
+            </div>
+
+            {/* Bottom Utility Buttons: OLED Screen-Off, Speed, Sleep Timer */}
+            <div className="w-full grid grid-cols-3 gap-2 pt-2">
+              <button
+                onClick={() => {
+                  setOledDimMode(true);
+                  showToast('Đã bật tối màn hình OLED — chạm đúp để mở lại');
+                }}
+                className="flex flex-col items-center gap-1 py-2.5 px-2 rounded-2xl bg-white/[0.07] hover:bg-white/[0.13] border border-white/[0.08] text-white cursor-pointer"
+              >
+                <EyeOff className="w-4 h-4 text-[#38a8ff]" />
+                <span className="text-[11px] font-medium">Tối màn hình</span>
+              </button>
+
+              <button
+                onClick={() => setShowSpeedMenu(true)}
+                className="flex flex-col items-center gap-1 py-2.5 px-2 rounded-2xl bg-white/[0.07] hover:bg-white/[0.13] border border-white/[0.08] text-white cursor-pointer"
+              >
+                <Gauge className="w-4 h-4 text-[#38a8ff]" />
+                <span className="text-[11px] font-medium">Tốc độ {playbackSpeed}x</span>
+              </button>
+
+              <button
+                onClick={() => setShowSleepMenu(true)}
+                className="flex flex-col items-center gap-1 py-2.5 px-2 rounded-2xl bg-white/[0.07] hover:bg-white/[0.13] border border-white/[0.08] text-white cursor-pointer"
+              >
+                <Moon className="w-4 h-4 text-[#38a8ff]" />
+                <span className="text-[11px] font-medium">
+                  {sleepMinutes > 0 ? `Tắt sau ${sleepMinutes}p` : 'Hẹn giờ tắt'}
+                </span>
+              </button>
+            </div>
+
+            <p className="text-[11px] text-[#7c8190] text-center leading-relaxed pb-[env(safe-area-inset-bottom)]">
+              Đã bật giữ màn hình & tiết kiệm pin OLED. Trên iPhone, để nghe khi thoát hẳn app, mở <strong>Toàn màn hình video</strong> rồi vuốt thoát (PiP).
+            </p>
+          </div>
+        </div>
+      )}
+
+      {/* Pure Black OLED Battery-Saver Dim Screen Mode (double-tap anywhere to wake) */}
+      {v && !playerMinimized && oledDimMode && (
+        <div
+          onClick={() => {
+            const now = Date.now();
+            if (now - lastDimTapRef.current < 360) {
+              setOledDimMode(false);
+            } else {
+              lastDimTapRef.current = now;
+            }
+          }}
+          className="fixed inset-0 z-[58] bg-black flex flex-col items-center justify-center px-6 text-center select-none cursor-pointer"
+        >
+          <p className="text-sm font-medium text-white/25 line-clamp-1 max-w-xs">{v.title}</p>
+          <p className="text-xs text-white/15 mt-1">{formatClockTime(currentTime)}</p>
+          <p className="text-[11px] text-white/20 mt-8">Chạm đúp 2 lần để sáng màn hình</p>
+        </div>
+      )}
 
       {/* Bottom Sheet: Playback Speed (renders outside overflow-x-auto so never clipped!) */}
       {v && showSpeedMenu && (
