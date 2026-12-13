@@ -117,6 +117,31 @@ export const VideoPlayerOverlay: React.FC = () => {
   const [showSleepMenu, setShowSleepMenu] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
+  const [dragY, setDragY] = useState(0);
+  const [isDragging, setIsDragging] = useState(false);
+  const [controlsUnlocked, setControlsUnlocked] = useState(false);
+
+  const overlayScrollRef = useRef<HTMLDivElement | null>(null);
+  const videoGestureRef = useRef<HTMLDivElement | null>(null);
+  const unlockTimerRef = useRef<number | null>(null);
+  const dragStateRef = useRef<{
+    active: boolean;
+    locked: boolean;
+    fromVideo: boolean;
+    startX: number;
+    startY: number;
+    startTime: number;
+    lastDy: number;
+  }>({
+    active: false,
+    locked: false,
+    fromVideo: false,
+    startX: 0,
+    startY: 0,
+    startTime: 0,
+    lastDy: 0,
+  });
+  const miniTouchStartYRef = useRef<number | null>(null);
 
   const playerContainerRef = useRef<HTMLDivElement | null>(null);
   const playerRef = useRef<any>(null);
@@ -415,6 +440,7 @@ export const VideoPlayerOverlay: React.FC = () => {
   // Clean up player on unmount
   useEffect(() => {
     return () => {
+      if (unlockTimerRef.current) window.clearTimeout(unlockTimerRef.current);
       if (playerRef.current) {
         try {
           playerRef.current.destroy();
@@ -425,6 +451,106 @@ export const VideoPlayerOverlay: React.FC = () => {
       }
     };
   }, []);
+
+  const unlockVideoControlsTemporarily = () => {
+    setControlsUnlocked(true);
+    if (unlockTimerRef.current) window.clearTimeout(unlockTimerRef.current);
+    unlockTimerRef.current = window.setTimeout(() => {
+      setControlsUnlocked(false);
+    }, 4500);
+  };
+
+  // Reset drag & re-arm swipe-down gesture whenever player expands or changes video
+  useEffect(() => {
+    setDragY(0);
+    setIsDragging(false);
+    setControlsUnlocked(false);
+  }, [playerMinimized, activeVideo?.id]);
+
+  // Attach non-passive touch listeners to the video gesture layer so iOS Safari
+  // lets us drag smoothly downward without page rubber-banding.
+  useEffect(() => {
+    if (!activeVideo || playerMinimized || controlsUnlocked) return;
+    const el = videoGestureRef.current;
+    if (!el) return;
+
+    const onTouchStart = (e: TouchEvent) => {
+      if (e.touches.length !== 1) return;
+      const t = e.touches[0];
+      dragStateRef.current = {
+        active: true,
+        locked: false,
+        fromVideo: true,
+        startX: t.clientX,
+        startY: t.clientY,
+        startTime: Date.now(),
+        lastDy: 0,
+      };
+    };
+
+    const onTouchMove = (e: TouchEvent) => {
+      const ds = dragStateRef.current;
+      if (!ds.active || e.touches.length !== 1) return;
+      const t = e.touches[0];
+      const dx = t.clientX - ds.startX;
+      const dy = t.clientY - ds.startY;
+
+      if (!ds.locked) {
+        if (dy > 8 && dy > Math.abs(dx) * 1.1) {
+          ds.locked = true;
+          setIsDragging(true);
+        } else if (Math.abs(dx) > 16 || dy < -12) {
+          ds.active = false;
+          return;
+        }
+      }
+
+      if (ds.locked) {
+        e.preventDefault();
+        const clamped = Math.max(0, dy);
+        ds.lastDy = clamped;
+        setDragY(clamped);
+      }
+    };
+
+    const onTouchEnd = (e: TouchEvent) => {
+      const ds = dragStateRef.current;
+      if (!ds.active) return;
+      const elapsed = Math.max(1, Date.now() - ds.startTime);
+      const changed = e.changedTouches[0];
+      const dx = changed ? changed.clientX - ds.startX : 0;
+      const dy = changed ? changed.clientY - ds.startY : ds.lastDy;
+      const velocity = ds.lastDy / elapsed;
+
+      const wasLocked = ds.locked;
+      ds.active = false;
+      ds.locked = false;
+      setIsDragging(false);
+
+      if (wasLocked && (ds.lastDy > 80 || (ds.lastDy > 30 && velocity > 0.35))) {
+        setDragY(0);
+        setPlayerMinimized(true);
+      } else if (!wasLocked && Math.abs(dx) < 12 && Math.abs(dy) < 12) {
+        // Quick tap on video -> unlock native YouTube controls for 4.5s
+        setDragY(0);
+        unlockVideoControlsTemporarily();
+      } else {
+        setDragY(0);
+      }
+    };
+
+    el.addEventListener('touchstart', onTouchStart, { passive: true });
+    el.addEventListener('touchmove', onTouchMove, { passive: false });
+    el.addEventListener('touchend', onTouchEnd, { passive: true });
+    el.addEventListener('touchcancel', onTouchEnd, { passive: true });
+
+    return () => {
+      el.removeEventListener('touchstart', onTouchStart);
+      el.removeEventListener('touchmove', onTouchMove);
+      el.removeEventListener('touchend', onTouchEnd);
+      el.removeEventListener('touchcancel', onTouchEnd);
+    };
+  }, [activeVideo?.id, playerMinimized, controlsUnlocked, setPlayerMinimized]);
 
   if (!activeVideo) return null;
 
@@ -509,48 +635,148 @@ export const VideoPlayerOverlay: React.FC = () => {
 
   const progressPct = duration > 0 ? Math.min(100, (currentTime / duration) * 100) : 0;
 
+  // Also support swipe-down on the top header bar & pull-down when scrolled to top
+  const handleContainerTouchStart = (e: React.TouchEvent) => {
+    if (playerMinimized) {
+      miniTouchStartYRef.current = e.touches[0].clientY;
+      return;
+    }
+    if (dragStateRef.current.active || e.touches.length !== 1) return;
+    const scrollTop = overlayScrollRef.current?.scrollTop ?? 0;
+    if (scrollTop > 2) return;
+    const t = e.touches[0];
+    dragStateRef.current = {
+      active: true,
+      locked: false,
+      fromVideo: false,
+      startX: t.clientX,
+      startY: t.clientY,
+      startTime: Date.now(),
+      lastDy: 0,
+    };
+  };
+
+  const handleContainerTouchMove = (e: React.TouchEvent) => {
+    if (playerMinimized) return;
+    const ds = dragStateRef.current;
+    if (!ds.active || ds.fromVideo || e.touches.length !== 1) return;
+    const t = e.touches[0];
+    const dx = t.clientX - ds.startX;
+    const dy = t.clientY - ds.startY;
+    const scrollTop = overlayScrollRef.current?.scrollTop ?? 0;
+
+    if (!ds.locked) {
+      if (scrollTop <= 0 && dy > 14 && dy > Math.abs(dx) * 1.25) {
+        ds.locked = true;
+        setIsDragging(true);
+      } else if (dy < -8 || Math.abs(dx) > 18) {
+        ds.active = false;
+        return;
+      }
+    }
+
+    if (ds.locked) {
+      const clamped = Math.max(0, dy);
+      ds.lastDy = clamped;
+      setDragY(clamped);
+    }
+  };
+
+  const handleContainerTouchEnd = (e: React.TouchEvent) => {
+    if (playerMinimized) {
+      if (miniTouchStartYRef.current !== null && e.changedTouches[0]) {
+        const dy = e.changedTouches[0].clientY - miniTouchStartYRef.current;
+        if (dy < -30) {
+          setPlayerMinimized(false);
+        }
+      }
+      miniTouchStartYRef.current = null;
+      return;
+    }
+    const ds = dragStateRef.current;
+    if (!ds.active || ds.fromVideo) return;
+    const elapsed = Math.max(1, Date.now() - ds.startTime);
+    const velocity = ds.lastDy / elapsed;
+    const wasLocked = ds.locked;
+    ds.active = false;
+    ds.locked = false;
+    setIsDragging(false);
+
+    if (wasLocked && (ds.lastDy > 90 || (ds.lastDy > 35 && velocity > 0.4))) {
+      setDragY(0);
+      setPlayerMinimized(true);
+    } else {
+      setDragY(0);
+    }
+  };
+
+  const dragScale = !playerMinimized && dragY > 0 ? Math.max(0.92, 1 - dragY / 1800) : 1;
+  const dragRadius = !playerMinimized && dragY > 0 ? Math.min(28, dragY / 4) : 0;
+
   return (
     <>
       {/* Main Fullscreen / Modal Container — stays mounted even when minimized so YouTube playback NEVER drops! */}
       <div
+        ref={overlayScrollRef}
+        onTouchStart={handleContainerTouchStart}
+        onTouchMove={handleContainerTouchMove}
+        onTouchEnd={handleContainerTouchEnd}
+        style={
+          !playerMinimized
+            ? {
+                transform: dragY > 0 ? `translate3d(0, ${dragY}px, 0) scale(${dragScale})` : undefined,
+                borderRadius: dragRadius > 0 ? `${dragRadius}px` : undefined,
+                transition: isDragging
+                  ? 'none'
+                  : 'transform 260ms cubic-bezier(0.22, 1, 0.36, 1), border-radius 240ms ease',
+              }
+            : undefined
+        }
         className={
           playerMinimized
             ? 'fixed bottom-[76px] lg:bottom-4 right-3 left-3 sm:left-auto sm:w-[390px] z-40 rounded-2xl bg-[#14161f]/95 backdrop-blur-2xl border border-white/[0.12] shadow-2xl shadow-black/70 overflow-hidden transition-all'
-            : 'fixed inset-0 z-50 bg-[#0b0c10] overflow-y-auto'
+            : 'fixed inset-0 z-50 bg-[#0b0c10] overflow-y-auto overscroll-y-contain will-change-transform'
         }
       >
-        {/* Top bar when expanded */}
+        {/* Top bar when expanded (also draggable downward) */}
         {!playerMinimized && (
-          <div className="sticky top-0 z-20 flex items-center justify-between px-4 min-h-13 pt-[env(safe-area-inset-top)] bg-[#0b0c10]/90 backdrop-blur-xl border-b border-white/[0.06]">
-            <button
-              onClick={() => setPlayerMinimized(true)}
-              className="flex items-center gap-2 px-3 py-1.5 rounded-full bg-white/[0.07] hover:bg-white/[0.13] text-sm font-medium text-white transition cursor-pointer"
-            >
-              <ChevronDown className="w-4 h-4" />
-              <span>Thu nhỏ</span>
-            </button>
+          <div className="sticky top-0 z-20 px-4 pt-[calc(env(safe-area-inset-top)+8px)] pb-2.5 bg-[#0b0c10]/92 backdrop-blur-xl border-b border-white/[0.06]">
+            {/* Native iOS-style drag pill indicator */}
+            <div className="flex justify-center mb-1.5 lg:hidden">
+              <div className="w-10 h-1 rounded-full bg-white/25" />
+            </div>
 
-            <span className="text-xs font-medium text-[#8e929f] truncate max-w-[45%] hidden sm:block">
-              {v.channelName}
-            </span>
-
-            <div className="flex items-center gap-2">
-              <a
-                href={`https://www.youtube.com/watch?v=${v.id}`}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white/[0.07] hover:bg-white/[0.13] text-xs font-medium text-[#d4d8e4] transition"
-              >
-                <ExternalLink className="w-3.5 h-3.5" />
-                <span className="hidden sm:inline">YouTube</span>
-              </a>
+            <div className="flex items-center justify-between">
               <button
-                onClick={closePlayer}
-                className="w-8 h-8 rounded-full bg-white/[0.07] hover:bg-white/[0.15] flex items-center justify-center text-white cursor-pointer"
-                aria-label="Đóng trình phát"
+                onClick={() => setPlayerMinimized(true)}
+                className="flex items-center gap-2 px-3 py-1.5 rounded-full bg-white/[0.08] hover:bg-white/[0.14] text-sm font-medium text-white transition cursor-pointer"
               >
-                <X className="w-4 h-4" />
+                <ChevronDown className="w-4 h-4" />
+                <span>Thu nhỏ</span>
               </button>
+
+              <span className="text-xs font-medium text-[#8e929f] truncate max-w-[45%] hidden sm:block">
+                {v.channelName}
+              </span>
+
+              <div className="flex items-center gap-2">
+                <a
+                  href={`https://www.youtube.com/watch?v=${v.id}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white/[0.08] hover:bg-white/[0.14] text-xs font-medium text-[#d4d8e4] transition"
+                >
+                  <ExternalLink className="w-3.5 h-3.5" />
+                  <span className="hidden sm:inline">YouTube</span>
+                </a>
+                <button
+                  onClick={closePlayer}
+                  className="w-8 h-8 rounded-full bg-white/[0.08] hover:bg-white/[0.16] flex items-center justify-center text-white cursor-pointer"
+                  aria-label="Đóng trình phát"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
             </div>
           </div>
         )}
@@ -574,6 +800,22 @@ export const VideoPlayerOverlay: React.FC = () => {
               }`}
             >
               <div ref={playerContainerRef} className="w-full h-full" />
+
+              {/* Mobile Swipe-Down Gesture Layer over main video area (leaves bottom 44px open for YouTube seekbar & fullscreen; tap unlocks full iframe for 4.5s) */}
+              {!playerMinimized && !controlsUnlocked && (
+                <div
+                  ref={videoGestureRef}
+                  className="lg:hidden absolute inset-x-0 top-0 bottom-11 z-10 touch-none"
+                  aria-label="Vuốt xuống để thu nhỏ video"
+                >
+                  {isDragging && dragY > 15 && (
+                    <div className="absolute top-3 left-1/2 -translate-x-1/2 px-3 py-1 rounded-full bg-black/75 backdrop-blur-md border border-white/15 text-[11px] font-semibold text-white flex items-center gap-1.5 shadow-lg">
+                      <ChevronDown className="w-3.5 h-3.5 text-[#38a8ff]" />
+                      <span>{dragY > 80 ? 'Thả để thu nhỏ' : 'Kéo xuống để thu nhỏ'}</span>
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
 
             {/* Expanded Video Metadata & Action Bar */}
