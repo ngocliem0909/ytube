@@ -1659,37 +1659,46 @@ export const VideoPlayerOverlay: React.FC = () => {
               </button>
             </div>
 
-            {/* Bottom Utility Buttons: OLED Screen-Off, Speed, Sleep Timer, Queue List */}
-            <div className="w-full grid grid-cols-4 gap-2 pt-2">
+            {/* Bottom Utility Buttons: OLED Screen-Off, Speed, Sleep Timer, Add to Playlist, Queue List */}
+            <div className="w-full grid grid-cols-5 gap-1.5 pt-2">
               <button
                 onClick={() => {
                   setOledDimMode(true);
                   showToast('Đã bật tối màn hình OLED — chạm đúp để mở lại');
                 }}
-                className="flex flex-col items-center gap-1 py-2.5 px-1.5 rounded-2xl bg-white/[0.07] hover:bg-white/[0.13] border border-white/[0.08] text-white cursor-pointer"
+                className="flex flex-col items-center justify-center gap-1 py-2.5 px-1 rounded-2xl bg-white/[0.07] hover:bg-white/[0.13] border border-white/[0.08] text-white cursor-pointer"
               >
                 <EyeOff className="w-4 h-4 text-[#38a8ff]" />
-                <span className="text-[10.5px] font-medium whitespace-nowrap">Tối màn hình</span>
+                <span className="text-[10px] font-medium whitespace-nowrap">Tối OLED</span>
               </button>
 
               <button
                 onClick={() => setShowSpeedMenu(true)}
-                className="flex flex-col items-center gap-1 py-2.5 px-1.5 rounded-2xl bg-white/[0.07] hover:bg-white/[0.13] border border-white/[0.08] text-white cursor-pointer"
+                className="flex flex-col items-center justify-center gap-1 py-2.5 px-1 rounded-2xl bg-white/[0.07] hover:bg-white/[0.13] border border-white/[0.08] text-white cursor-pointer"
               >
                 <Gauge className="w-4 h-4 text-[#38a8ff]" />
-                <span className="text-[10.5px] font-medium whitespace-nowrap">
+                <span className="text-[10px] font-medium whitespace-nowrap">
                   Tốc độ {playbackSpeed}x
                 </span>
               </button>
 
               <button
                 onClick={() => setShowSleepMenu(true)}
-                className="flex flex-col items-center gap-1 py-2.5 px-1.5 rounded-2xl bg-white/[0.07] hover:bg-white/[0.13] border border-white/[0.08] text-white cursor-pointer"
+                className="flex flex-col items-center justify-center gap-1 py-2.5 px-1 rounded-2xl bg-white/[0.07] hover:bg-white/[0.13] border border-white/[0.08] text-white cursor-pointer"
               >
                 <Moon className="w-4 h-4 text-[#38a8ff]" />
-                <span className="text-[10.5px] font-medium whitespace-nowrap">
+                <span className="text-[10px] font-medium whitespace-nowrap">
                   {sleepMinutes > 0 ? `${sleepMinutes} phút` : 'Hẹn giờ'}
                 </span>
+              </button>
+
+              <button
+                onClick={() => setSaveModalVideo(v)}
+                className="flex flex-col items-center justify-center gap-1 py-2.5 px-1 rounded-2xl bg-white/[0.07] hover:bg-white/[0.13] border border-white/[0.08] text-white cursor-pointer"
+                aria-label="Thêm bài vào Playlist"
+              >
+                <ListPlus className="w-4 h-4 text-[#38a8ff]" />
+                <span className="text-[10px] font-medium whitespace-nowrap">Thêm bài</span>
               </button>
 
               <button
@@ -1698,12 +1707,17 @@ export const VideoPlayerOverlay: React.FC = () => {
                   setSelectedQueueIndices([]);
                   setAudioQueueOpen(true);
                 }}
-                className="flex flex-col items-center gap-1 py-2.5 px-1.5 rounded-2xl bg-white/[0.07] hover:bg-white/[0.13] border border-white/[0.08] text-white cursor-pointer"
+                className="relative flex flex-col items-center justify-center gap-1 py-2.5 px-1 rounded-2xl bg-white/[0.07] hover:bg-white/[0.13] border border-white/[0.08] text-white cursor-pointer"
               >
-                <ListMusic className="w-4 h-4 text-[#38a8ff]" />
-                <span className="text-[10.5px] font-medium whitespace-nowrap">
-                  Danh sách ({queue.length})
-                </span>
+                <div className="relative">
+                  <ListMusic className="w-4 h-4 text-[#38a8ff]" />
+                  {queue.length > 0 && (
+                    <span className="absolute -top-1.5 -right-2.5 min-w-[15px] h-[14px] px-1 rounded-full bg-[#1d9bf0] text-[9px] font-bold text-white flex items-center justify-center leading-none">
+                      {queue.length}
+                    </span>
+                  )}
+                </div>
+                <span className="text-[10px] font-medium whitespace-nowrap">Danh sách</span>
               </button>
             </div>
 
