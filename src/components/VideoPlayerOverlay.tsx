@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   Bell,
   BellRing,
+  Check,
   ChevronDown,
   Clock,
   Compass,
@@ -77,13 +78,14 @@ function parseTimestamp(str: string): number {
   return 0;
 }
 
-const SPEED_OPTIONS = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2];
+const SPEED_OPTIONS = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2];
 const SLEEP_OPTIONS = [
-  { label: 'Tắt', mins: 0 },
+  { label: 'Tắt hẹn giờ', mins: 0 },
   { label: '15 phút', mins: 15 },
   { label: '30 phút', mins: 30 },
   { label: '45 phút', mins: 45 },
   { label: '60 phút', mins: 60 },
+  { label: '90 phút', mins: 90 },
 ];
 
 export const VideoPlayerOverlay: React.FC = () => {
@@ -348,6 +350,13 @@ export const VideoPlayerOverlay: React.FC = () => {
               setNeedsTapToPlay(false);
               shouldPlayRef.current = true;
               resumeAttemptsRef.current = 0;
+              try {
+                if (playbackSpeedRef.current !== 1) {
+                  e.target.setPlaybackRate(playbackSpeedRef.current);
+                }
+              } catch {
+                // ignore
+              }
               updateMediaSessionPlaybackState('playing');
               if (bgPlaybackRef.current) startBackgroundKeepAlive();
             } else if (e.data === 3) {
@@ -719,13 +728,15 @@ export const VideoPlayerOverlay: React.FC = () => {
 
   const changeSpeed = (rate: number) => {
     setPlaybackSpeed(rate);
+    playbackSpeedRef.current = rate;
+    updateSettings({ defaultSpeed: rate });
     setShowSpeedMenu(false);
     try {
       playerRef.current?.setPlaybackRate(rate);
     } catch {
       // ignore
     }
-    showToast(`Tốc độ phát: ${rate}x`);
+    showToast(`Tốc độ phát: ${rate === 1 ? '1x (Chuẩn)' : `${rate}x`}`);
   };
 
   const handleShare = async () => {
@@ -1170,74 +1181,36 @@ export const VideoPlayerOverlay: React.FC = () => {
                   </button>
 
                   {/* Playback Speed */}
-                  <div className="relative shrink-0">
-                    <button
-                      onClick={() => {
-                        setShowSpeedMenu((s) => !s);
-                        setShowSleepMenu(false);
-                      }}
-                      className="flex items-center gap-1.5 px-3.5 py-2 rounded-full text-[13px] font-medium pill-glass text-white cursor-pointer"
-                    >
-                      <Gauge className="w-4 h-4 text-[#38a8ff]" />
-                      <span>{playbackSpeed}x</span>
-                    </button>
-                    {showSpeedMenu && (
-                      <div className="absolute left-0 bottom-12 z-30 w-28 py-1 rounded-xl bg-[#181a24] border border-white/15 shadow-xl">
-                        {SPEED_OPTIONS.map((r) => (
-                          <button
-                            key={r}
-                            onClick={() => changeSpeed(r)}
-                            className={`w-full px-3 py-1.5 text-left text-xs font-medium hover:bg-white/10 cursor-pointer ${
-                              playbackSpeed === r ? 'text-[#38a8ff]' : 'text-white'
-                            }`}
-                          >
-                            {r === 1 ? '1x (Chuẩn)' : `${r}x`}
-                          </button>
-                        ))}
-                      </div>
-                    )}
-                  </div>
+                  <button
+                    onClick={() => {
+                      setShowSpeedMenu(true);
+                      setShowSleepMenu(false);
+                    }}
+                    className={`shrink-0 flex items-center gap-1.5 px-3.5 py-2 rounded-full text-[13px] font-medium transition cursor-pointer ${
+                      playbackSpeed !== 1
+                        ? 'bg-[#1d9bf0]/20 text-[#38a8ff] border border-[#1d9bf0]/40'
+                        : 'pill-glass text-white'
+                    }`}
+                  >
+                    <Gauge className="w-4 h-4 text-[#38a8ff]" />
+                    <span>{playbackSpeed}x</span>
+                  </button>
 
                   {/* Sleep Timer */}
-                  <div className="relative shrink-0">
-                    <button
-                      onClick={() => {
-                        setShowSleepMenu((s) => !s);
-                        setShowSpeedMenu(false);
-                      }}
-                      className={`flex items-center gap-1.5 px-3.5 py-2 rounded-full text-[13px] font-medium transition cursor-pointer ${
-                        sleepMinutes > 0
-                          ? 'bg-[#1d9bf0]/20 text-[#38a8ff] border border-[#1d9bf0]/40'
-                          : 'pill-glass text-white'
-                      }`}
-                    >
-                      <Moon className="w-4 h-4" />
-                      <span>{sleepMinutes > 0 ? `${sleepMinutes}p` : 'Hẹn giờ'}</span>
-                    </button>
-                    {showSleepMenu && (
-                      <div className="absolute right-0 bottom-12 z-30 w-32 py-1 rounded-xl bg-[#181a24] border border-white/15 shadow-xl">
-                        {SLEEP_OPTIONS.map((opt) => (
-                          <button
-                            key={opt.mins}
-                            onClick={() => {
-                              setSleepMinutes(opt.mins);
-                              setShowSleepMenu(false);
-                              showToast(
-                                opt.mins > 0
-                                  ? `Đã đặt hẹn giờ tắt sau ${opt.mins} phút`
-                                  : 'Đã tắt hẹn giờ'
-                              );
-                            }}
-                            className={`w-full px-3 py-1.5 text-left text-xs font-medium hover:bg-white/10 cursor-pointer ${
-                              sleepMinutes === opt.mins ? 'text-[#38a8ff]' : 'text-white'
-                            }`}
-                          >
-                            {opt.label}
-                          </button>
-                        ))}
-                      </div>
-                    )}
-                  </div>
+                  <button
+                    onClick={() => {
+                      setShowSleepMenu(true);
+                      setShowSpeedMenu(false);
+                    }}
+                    className={`shrink-0 flex items-center gap-1.5 px-3.5 py-2 rounded-full text-[13px] font-medium transition cursor-pointer ${
+                      sleepMinutes > 0
+                        ? 'bg-[#1d9bf0]/20 text-[#38a8ff] border border-[#1d9bf0]/40'
+                        : 'pill-glass text-white'
+                    }`}
+                  >
+                    <Moon className="w-4 h-4" />
+                    <span>{sleepMinutes > 0 ? `${sleepMinutes}p` : 'Hẹn giờ'}</span>
+                  </button>
                 </div>
 
                 {/* Queue Transport Bar */}
@@ -1443,6 +1416,102 @@ export const VideoPlayerOverlay: React.FC = () => {
           </div>
         )}
       </div>
+
+      {/* Bottom Sheet: Playback Speed (renders outside overflow-x-auto so never clipped!) */}
+      {v && showSpeedMenu && (
+        <div
+          onClick={() => setShowSpeedMenu(false)}
+          className="fixed inset-0 z-[60] bg-black/65 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full sm:max-w-xs rounded-t-3xl sm:rounded-2xl bg-[#151722] border border-white/[0.1] overflow-hidden shadow-2xl pb-[env(safe-area-inset-bottom)]"
+          >
+            <div className="flex items-center justify-between px-4 py-3.5 border-b border-white/[0.07]">
+              <div className="flex items-center gap-2">
+                <Gauge className="w-4 h-4 text-[#38a8ff]" />
+                <h3 className="text-sm font-bold text-white">Tốc độ phát</h3>
+              </div>
+              <button
+                onClick={() => setShowSpeedMenu(false)}
+                className="w-8 h-8 rounded-full hover:bg-white/10 flex items-center justify-center text-[#9ba0ae] cursor-pointer"
+                aria-label="Đóng"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-2 max-h-[60vh] overflow-y-auto space-y-0.5">
+              {SPEED_OPTIONS.map((r) => {
+                const active = playbackSpeed === r;
+                return (
+                  <button
+                    key={r}
+                    onClick={() => changeSpeed(r)}
+                    className={`w-full flex items-center justify-between px-4 py-3 rounded-xl text-sm font-medium transition cursor-pointer ${
+                      active ? 'bg-[#1d9bf0]/15 text-[#38a8ff]' : 'text-white hover:bg-white/[0.06]'
+                    }`}
+                  >
+                    <span>{r === 1 ? '1x (Chuẩn)' : `${r}x`}</span>
+                    {active && <Check className="w-4 h-4 text-[#38a8ff]" />}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Bottom Sheet: Sleep Timer (renders outside overflow-x-auto so never clipped!) */}
+      {v && showSleepMenu && (
+        <div
+          onClick={() => setShowSleepMenu(false)}
+          className="fixed inset-0 z-[60] bg-black/65 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full sm:max-w-xs rounded-t-3xl sm:rounded-2xl bg-[#151722] border border-white/[0.1] overflow-hidden shadow-2xl pb-[env(safe-area-inset-bottom)]"
+          >
+            <div className="flex items-center justify-between px-4 py-3.5 border-b border-white/[0.07]">
+              <div className="flex items-center gap-2">
+                <Moon className="w-4 h-4 text-[#38a8ff]" />
+                <h3 className="text-sm font-bold text-white">Hẹn giờ tắt phát</h3>
+              </div>
+              <button
+                onClick={() => setShowSleepMenu(false)}
+                className="w-8 h-8 rounded-full hover:bg-white/10 flex items-center justify-center text-[#9ba0ae] cursor-pointer"
+                aria-label="Đóng"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-2 space-y-0.5">
+              {SLEEP_OPTIONS.map((opt) => {
+                const active = sleepMinutes === opt.mins;
+                return (
+                  <button
+                    key={opt.mins}
+                    onClick={() => {
+                      setSleepMinutes(opt.mins);
+                      setShowSleepMenu(false);
+                      showToast(
+                        opt.mins > 0
+                          ? `Đã đặt hẹn giờ tắt sau ${opt.mins} phút`
+                          : 'Đã tắt hẹn giờ'
+                      );
+                    }}
+                    className={`w-full flex items-center justify-between px-4 py-3 rounded-xl text-sm font-medium transition cursor-pointer ${
+                      active ? 'bg-[#1d9bf0]/15 text-[#38a8ff]' : 'text-white hover:bg-white/[0.06]'
+                    }`}
+                  >
+                    <span>{opt.label}</span>
+                    {active && <Check className="w-4 h-4 text-[#38a8ff]" />}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      )}
     </>
   );
 };
