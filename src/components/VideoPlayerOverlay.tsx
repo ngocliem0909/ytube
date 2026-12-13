@@ -4,6 +4,7 @@ import {
   BellRing,
   ChevronDown,
   Clock,
+  Compass,
   ExternalLink,
   Gauge,
   Headphones,
@@ -88,6 +89,8 @@ const SLEEP_OPTIONS = [
 export const VideoPlayerOverlay: React.FC = () => {
   const {
     activeVideo,
+    pendingStartSeconds,
+    clearPendingStartSeconds,
     playerMinimized,
     setPlayerMinimized,
     closePlayer,
@@ -223,15 +226,21 @@ export const VideoPlayerOverlay: React.FC = () => {
       return;
     }
 
-    // Resume from watch history if watched > 15s and not finished
+    // Priority 1: explicit timestamp from deep-link (?v=...&t=... handoff from Web App to Safari)
+    // Priority 2: resume from watch history if watched > 15s and not finished
     const histEntry = history.find((h) => h.video.id === activeVideo.id);
     const startSec =
-      histEntry &&
-      histEntry.progressSeconds > 15 &&
-      histEntry.durationSeconds > 60 &&
-      histEntry.progressSeconds < histEntry.durationSeconds - 20
+      pendingStartSeconds && pendingStartSeconds > 0
+        ? pendingStartSeconds
+        : histEntry &&
+          histEntry.progressSeconds > 15 &&
+          histEntry.durationSeconds > 60 &&
+          histEntry.progressSeconds < histEntry.durationSeconds - 20
         ? Math.floor(histEntry.progressSeconds)
         : 0;
+    if (pendingStartSeconds) {
+      clearPendingStartSeconds();
+    }
 
     let cancelled = false;
     shouldPlayRef.current = true;
@@ -824,6 +833,28 @@ export const VideoPlayerOverlay: React.FC = () => {
   const dragScale = !playerMinimized && dragY > 0 ? Math.max(0.92, 1 - dragY / 1800) : 1;
   const dragRadius = !playerMinimized && dragY > 0 ? Math.min(28, dragY / 4) : 0;
 
+  const isStandalonePwa =
+    typeof window !== 'undefined' &&
+    (window.matchMedia?.('(display-mode: standalone)').matches ||
+      (window.navigator as any)?.standalone === true);
+
+  const safariBackgroundUrl =
+    typeof window !== 'undefined'
+      ? `${window.location.origin}/?v=${encodeURIComponent(v.id)}&t=${Math.max(0, Math.floor(currentTime))}&bg=1`
+      : `/?v=${encodeURIComponent(v.id)}&bg=1`;
+
+  const handleOpenSafariBackground = () => {
+    shouldPlayRef.current = false;
+    pauseBackgroundKeepAlive();
+    try {
+      playerRef.current?.pauseVideo?.();
+    } catch {
+      // ignore
+    }
+    setIsPlaying(false);
+    showToast('Đang chuyển sang Safari đúng thời điểm hiện tại...');
+  };
+
   return (
     <>
       {/* Main Fullscreen / Modal Container — stays mounted even when minimized so YouTube playback NEVER drops! */}
@@ -873,6 +904,18 @@ export const VideoPlayerOverlay: React.FC = () => {
               </span>
 
               <div className="flex items-center gap-2">
+                {isStandalonePwa && (
+                  <a
+                    href={safariBackgroundUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    onClick={handleOpenSafariBackground}
+                    className="flex items-center gap-1.5 px-3 py-1.5 rounded-full pill-active-blue text-xs font-semibold text-white transition active:scale-95"
+                  >
+                    <Compass className="w-3.5 h-3.5" />
+                    <span>Phát nền (Safari)</span>
+                  </a>
+                )}
                 <a
                   href={`https://www.youtube.com/watch?v=${v.id}`}
                   target="_blank"
@@ -996,6 +1039,17 @@ export const VideoPlayerOverlay: React.FC = () => {
 
                 {/* Quick Action Pills */}
                 <div className="w-full max-w-full flex items-center gap-2 overflow-x-auto no-scrollbar pb-1">
+                  <a
+                    href={safariBackgroundUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    onClick={handleOpenSafariBackground}
+                    className="lg:hidden shrink-0 flex items-center gap-1.5 px-3.5 py-2 rounded-full pill-active-blue text-[13px] font-semibold text-white transition active:scale-95"
+                  >
+                    <Compass className="w-4 h-4" />
+                    <span>Phát nền (Safari)</span>
+                  </a>
+
                   <button
                     onClick={() => toggleLike(v)}
                     className={`shrink-0 flex items-center gap-1.5 px-3.5 py-2 rounded-full text-[13px] font-medium transition cursor-pointer ${

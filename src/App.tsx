@@ -22,6 +22,8 @@ const AppShell: React.FC = () => {
     seedInitialData,
     activeVideo,
     playerMinimized,
+    playVideo,
+    showToast,
     toastMessage,
   } = useApp();
 
@@ -46,6 +48,46 @@ const AppShell: React.FC = () => {
   useEffect(() => {
     loadHome();
   }, [loadHome]);
+
+  // Handle deep-link ?v=<videoId>&t=<seconds>&bg=1 (e.g. handoff from iOS Web App to Safari PiP)
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const vid = params.get('v')?.trim();
+    if (!vid) return;
+    const tRaw = parseInt(params.get('t') || '0', 10);
+    const startSec = Number.isFinite(tRaw) && tRaw > 0 ? tRaw : 0;
+    const fromBgHandoff = params.get('bg') === '1';
+
+    window.history.replaceState({}, '', window.location.pathname);
+
+    api
+      .getVideo(vid, settings.region)
+      .then((detail) => {
+        playVideo(detail, detail.related?.length ? [detail, ...detail.related] : [detail], 0, startSec);
+        if (fromBgHandoff) {
+          showToast('Bấm Toàn màn hình rồi vuốt thoát để phát nhạc nền (PiP)');
+        }
+      })
+      .catch(() => {
+        playVideo(
+          {
+            id: vid,
+            title: 'YouTube Video',
+            thumbnail: `https://i.ytimg.com/vi/${vid}/hqdefault.jpg`,
+            duration: '',
+            durationSeconds: 0,
+            viewsText: '',
+            publishedText: '',
+            channelName: 'YouTube',
+            channelId: '',
+            channelAvatar: '',
+          },
+          undefined,
+          0,
+          startSec
+        );
+      });
+  }, []);
 
   const renderContent = () => {
     if (subRoute) {

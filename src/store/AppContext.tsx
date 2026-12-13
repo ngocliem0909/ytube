@@ -92,6 +92,8 @@ interface AppContextValue {
 
   // Player & Queue
   activeVideo: VideoItem | null;
+  pendingStartSeconds: number | null;
+  clearPendingStartSeconds: () => void;
   playerMinimized: boolean;
   setPlayerMinimized: (min: boolean) => void;
   queue: VideoItem[];
@@ -100,7 +102,7 @@ interface AppContextValue {
   setShuffle: (v: boolean) => void;
   repeatMode: 'off' | 'all' | 'one';
   cycleRepeatMode: () => void;
-  playVideo: (video: VideoItem, newQueue?: VideoItem[], startIndex?: number) => void;
+  playVideo: (video: VideoItem, newQueue?: VideoItem[], startIndex?: number, startAtSeconds?: number) => void;
   addToQueue: (video: VideoItem) => void;
   playNext: () => void;
   playPrev: () => void;
@@ -174,6 +176,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [subRoute, setSubRoute] = useState<SubRoute>(null);
 
   const [activeVideo, setActiveVideo] = useState<VideoItem | null>(null);
+  const [pendingStartSeconds, setPendingStartSeconds] = useState<number | null>(null);
   const [playerMinimized, setPlayerMinimized] = useState(false);
   const [queue, setQueue] = useState<VideoItem[]>([]);
   const [queueIndex, setQueueIndex] = useState(0);
@@ -289,9 +292,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     []
   );
 
+  const clearPendingStartSeconds = useCallback(() => {
+    setPendingStartSeconds(null);
+  }, []);
+
   const playVideo = useCallback(
-    (video: VideoItem, newQueue?: VideoItem[], startIndex?: number) => {
+    (video: VideoItem, newQueue?: VideoItem[], startIndex?: number, startAtSeconds?: number) => {
       updateMediaSessionMetadata(video);
+      setPendingStartSeconds(typeof startAtSeconds === 'number' && startAtSeconds > 0 ? Math.floor(startAtSeconds) : null);
       setActiveVideo(video);
       setPlayerMinimized(false);
       if (newQueue && newQueue.length > 0) {
@@ -667,6 +675,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         openChannel,
         openPlaylist,
         activeVideo,
+        pendingStartSeconds,
+        clearPendingStartSeconds,
         playerMinimized,
         setPlayerMinimized,
         queue,
