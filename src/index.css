@@ -24,6 +24,16 @@
     overflow-x: clip;
   }
 
+  /* Extra breathing room below iOS Dynamic Island / status-bar edge blur in Standalone Web App */
+  .safe-top-header {
+    padding-top: env(safe-area-inset-top, 0px);
+  }
+  @media (display-mode: standalone) and (max-width: 1023px) {
+    .safe-top-header {
+      padding-top: calc(env(safe-area-inset-top, 0px) + 14px);
+    }
+  }
+
   @media (max-width: 640px) {
     input,
     textarea,

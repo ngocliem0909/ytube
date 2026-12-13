@@ -59,7 +59,13 @@ export const Header: React.FC = () => {
   };
 
   return (
-    <header className="sticky top-0 z-30 bg-[#0b0c10] border-b border-white/[0.06] pt-[env(safe-area-inset-top)]">
+    <>
+      {/* Solid status-bar background shield so scrolling content stays cleanly behind Dynamic Island without blurring Header icons */}
+      <div
+        className="lg:hidden fixed top-0 inset-x-0 h-[env(safe-area-inset-top,0px)] bg-[#0b0c10] z-40 pointer-events-none"
+        aria-hidden="true"
+      />
+      <header className="relative lg:sticky lg:top-0 z-30 bg-[#0b0c10] border-b border-white/[0.06] safe-top-header">
       <div className="max-w-7xl mx-auto px-4 h-14 flex items-center justify-between gap-4">
         <YTubeLogo onClick={goHome} />
 
@@ -112,5 +118,6 @@ export const Header: React.FC = () => {
         </div>
       </div>
     </header>
+    </>
   );
 };
