@@ -27,6 +27,15 @@ export interface PlaylistItem {
   videoCountText: string;
   channelName: string;
   channelId: string;
+  privacyStatus?: 'public' | 'private' | 'unlisted';
+  fromGoogleAccount?: boolean;
+}
+
+export interface GoogleUserProfile {
+  sub: string;
+  name: string;
+  email: string;
+  picture: string;
 }
 
 export interface PlaylistDetail extends PlaylistItem {
@@ -87,6 +96,7 @@ export interface UserSettings {
   backgroundPlayback: boolean;
   defaultSpeed: number;
   youtubeApiKey: string;
+  googleClientId: string;
 }
 
 export type MainTab = 'home' | 'subscriptions' | 'playlists' | 'profile';

@@ -20,6 +20,7 @@ import {
 } from '../components/VideoCard';
 import { useApp } from '../store/AppContext';
 import type { ChannelDetail, PlaylistDetail, PlaylistItem, VideoItem } from '../types';
+import { fetchYouTubePlaylistVideosAuthed } from '../utils/googleAuth';
 
 export const PlaylistDetailView: React.FC<{
   playlistId: string;
@@ -29,6 +30,9 @@ export const PlaylistDetailView: React.FC<{
   const {
     setSubRoute,
     customPlaylists,
+    googlePlaylists,
+    googleAccessToken,
+    isGoogleTokenValid,
     toggleVideoInPlaylist,
     playVideo,
     setShuffle,
@@ -41,26 +45,69 @@ export const PlaylistDetailView: React.FC<{
   const [loading, setLoading] = useState(!isCustom);
 
   const customPl = isCustom ? customPlaylists.find((p) => p.id === playlistId) : null;
+  const isAccountPlaylist = !isCustom && googlePlaylists.some((p) => p.id === playlistId);
 
   useEffect(() => {
     if (isCustom) return;
     let cancelled = false;
     setLoading(true);
-    api
-      .getPlaylist(playlistId, settings.region)
-      .then((res) => {
-        if (!cancelled) setYtDetail(res);
-      })
-      .catch(() => {
+
+    const loadPlaylist = async () => {
+      // If signed in with Google & this is a user account playlist (may be private/unlisted),
+      // fetch via authenticated YouTube Data API v3 first!
+      if (isGoogleTokenValid && googleAccessToken && isAccountPlaylist) {
+        try {
+          const authed = await fetchYouTubePlaylistVideosAuthed(googleAccessToken, playlistId);
+          if (!cancelled) {
+            setYtDetail({
+              id: playlistId,
+              title: authed.title,
+              channelName: authed.channelName,
+              thumbnail: authed.videos[0]?.thumbnail || '',
+              videoCountText: `${authed.videos.length} video`,
+              channelId: '',
+              videos: authed.videos,
+            });
+            return;
+          }
+        } catch {
+          // fall back to public endpoint below
+        }
+      }
+
+      try {
+        const res = await api.getPlaylist(playlistId, settings.region);
+        if (!cancelled) {
+          if (res.videos.length === 0 && isGoogleTokenValid && googleAccessToken) {
+            const authed = await fetchYouTubePlaylistVideosAuthed(googleAccessToken, playlistId).catch(() => null);
+            if (!cancelled && authed && authed.videos.length > 0) {
+              setYtDetail({
+                id: playlistId,
+                title: authed.title,
+                channelName: authed.channelName,
+                thumbnail: authed.videos[0]?.thumbnail || '',
+                videoCountText: `${authed.videos.length} video`,
+                channelId: '',
+                videos: authed.videos,
+              });
+              return;
+            }
+          }
+          setYtDetail(res);
+        }
+      } catch {
         if (!cancelled) setYtDetail(null);
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
-      });
+      }
+    };
+
+    loadPlaylist().finally(() => {
+      if (!cancelled) setLoading(false);
+    });
+
     return () => {
       cancelled = true;
     };
-  }, [playlistId, isCustom, settings.region]);
+  }, [playlistId, isCustom, isAccountPlaylist, isGoogleTokenValid, googleAccessToken, settings.region]);
 
   const title = isCustom ? customPl?.name || initialTitle || 'Playlist' : ytDetail?.title || initialTitle || 'Danh sách phát';
   const subtitle = isCustom

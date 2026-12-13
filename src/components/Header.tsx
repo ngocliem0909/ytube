@@ -43,6 +43,7 @@ export const Header: React.FC = () => {
     setSearchOpen,
     setNotificationsOpen,
     unreadCount,
+    googleUser,
   } = useApp();
 
   const goHome = () => {
@@ -87,6 +88,18 @@ export const Header: React.FC = () => {
           >
             <Search className="w-[19px] h-[19px]" strokeWidth={2.1} />
           </button>
+
+          {/* Signed-in Google Avatar quick button */}
+          {googleUser?.picture && (
+            <button
+              onClick={() => setActiveTab('profile')}
+              className="w-9 h-9 rounded-full overflow-hidden ring-2 ring-[#1d9bf0]/70 hover:ring-[#38a8ff] active:scale-95 transition cursor-pointer"
+              aria-label={`Tài khoản ${googleUser.name}`}
+              title={googleUser.name}
+            >
+              <img src={googleUser.picture} alt={googleUser.name} className="w-full h-full object-cover" />
+            </button>
+          )}
         </div>
       </div>
     </header>

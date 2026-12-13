@@ -4,9 +4,21 @@ import {
   updateMediaSessionMetadata,
 } from '../utils/backgroundAudio';
 import { playerBridge } from '../utils/playerBridge';
+import {
+  addVideoToYouTubeAccountPlaylist,
+  consumeGoogleOAuthHash,
+  createYouTubeAccountPlaylist,
+  fetchGoogleUserProfile,
+  fetchMyLikedVideos,
+  fetchMySubscriptions,
+  fetchMyYouTubePlaylists,
+  getDefaultGoogleClientId,
+  startGoogleOAuthRedirect,
+} from '../utils/googleAuth';
 import type {
   CategorySlug,
   CustomPlaylist,
+  GoogleUserProfile,
   MainTab,
   NotificationItem,
   PlaylistItem,
@@ -27,6 +39,8 @@ const STORAGE_KEYS = {
   settings: 'ytube_settings_v1',
   seeded: 'ytube_seeded_v1',
   notifRead: 'ytube_notif_read_v1',
+  googleAuth: 'ytube_google_auth_v1',
+  googlePlaylists: 'ytube_google_playlists_v1',
 };
 
 function readStorage<T>(key: string, fallback: T): T {
@@ -54,7 +68,15 @@ const DEFAULT_SETTINGS: UserSettings = {
   backgroundPlayback: true,
   defaultSpeed: 1,
   youtubeApiKey: '',
+  googleClientId: '',
 };
+
+interface StoredGoogleAuth {
+  accessToken: string;
+  expiresAt: number;
+  user: GoogleUserProfile | null;
+  lastSyncedAt: number | null;
+}
 
 const DEFAULT_SUBSCRIPTIONS: SubscribedChannel[] = [
   {
@@ -162,6 +184,25 @@ interface AppContextValue {
   toastMessage: string | null;
   showToast: (msg: string) => void;
 
+  // Google YouTube Account & Sync
+  googleUser: GoogleUserProfile | null;
+  googleAccessToken: string | null;
+  isGoogleTokenValid: boolean;
+  googlePlaylists: PlaylistItem[];
+  syncingGoogle: boolean;
+  lastSyncedAt: number | null;
+  effectiveGoogleClientId: string;
+  signInWithGoogle: (overrideClientId?: string) => void;
+  signOutGoogle: () => void;
+  syncYouTubeAccount: (tokenOverride?: string) => Promise<void>;
+  createGoogleYouTubePlaylist: (
+    title: string,
+    description?: string,
+    privacy?: 'private' | 'unlisted' | 'public',
+    initialVideo?: VideoItem
+  ) => Promise<PlaylistItem | null>;
+  addVideoToGooglePlaylist: (playlistId: string, video: VideoItem) => Promise<boolean>;
+
   // Settings & Data management
   settings: UserSettings;
   updateSettings: (partial: Partial<UserSettings>) => void;
@@ -234,6 +275,19 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [saveModalVideo, setSaveModalVideo] = useState<VideoItem | null>(null);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
+  const [googleAuth, setGoogleAuth] = useState<StoredGoogleAuth>(() =>
+    readStorage<StoredGoogleAuth>(STORAGE_KEYS.googleAuth, {
+      accessToken: '',
+      expiresAt: 0,
+      user: null,
+      lastSyncedAt: null,
+    })
+  );
+  const [googlePlaylists, setGooglePlaylists] = useState<PlaylistItem[]>(() =>
+    readStorage<PlaylistItem[]>(STORAGE_KEYS.googlePlaylists, [])
+  );
+  const [syncingGoogle, setSyncingGoogle] = useState(false);
+
   const showToast = useCallback((msg: string) => {
     setToastMessage(msg);
   }, []);
@@ -253,6 +307,191 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   useEffect(() => writeStorage(STORAGE_KEYS.searchHistory, searchHistory), [searchHistory]);
   useEffect(() => writeStorage(STORAGE_KEYS.settings, settings), [settings]);
   useEffect(() => writeStorage(STORAGE_KEYS.notifRead, readNotifIds), [readNotifIds]);
+  useEffect(() => writeStorage(STORAGE_KEYS.googleAuth, googleAuth), [googleAuth]);
+  useEffect(() => writeStorage(STORAGE_KEYS.googlePlaylists, googlePlaylists), [googlePlaylists]);
+
+  const effectiveGoogleClientId = (settings.googleClientId || getDefaultGoogleClientId()).trim();
+  const isGoogleTokenValid = Boolean(
+    googleAuth.accessToken && googleAuth.expiresAt > Date.now() + 30_000
+  );
+
+  const syncYouTubeAccount = useCallback(
+    async (tokenOverride?: string) => {
+      const token = tokenOverride || googleAuth.accessToken;
+      if (!token) {
+        showToast('Vui lòng đăng nhập Google để đồng bộ YouTube');
+        return;
+      }
+      setSyncingGoogle(true);
+      try {
+        const [profile, ytPlaylists, ytSubs, ytLiked] = await Promise.all([
+          fetchGoogleUserProfile(token).catch(() => googleAuth.user),
+          fetchMyYouTubePlaylists(token),
+          fetchMySubscriptions(token).catch(() => [] as SubscribedChannel[]),
+          fetchMyLikedVideos(token).catch(() => [] as VideoItem[]),
+        ]);
+
+        setGooglePlaylists(ytPlaylists);
+
+        if (ytSubs.length > 0) {
+          setSubscriptions((prev) => {
+            const existingIds = new Set(ytSubs.map((s) => s.id));
+            return [...ytSubs, ...prev.filter((p) => !existingIds.has(p.id))];
+          });
+        }
+
+        if (ytLiked.length > 0) {
+          setLikedVideos((prev) => {
+            const existingIds = new Set(ytLiked.map((v) => v.id));
+            return [...ytLiked, ...prev.filter((p) => !existingIds.has(p.id))].slice(0, 100);
+          });
+        }
+
+        const now = Date.now();
+        setGoogleAuth((prev) => ({
+          ...prev,
+          accessToken: token,
+          user: profile || prev.user,
+          lastSyncedAt: now,
+        }));
+        if (profile?.name) {
+          setSettings((prev) => ({ ...prev, displayName: profile.name }));
+        }
+
+        showToast(
+          `Đã đồng bộ ${ytPlaylists.length} playlist${
+            ytSubs.length ? `, ${ytSubs.length} kênh` : ''
+          } từ YouTube`
+        );
+      } catch (err: any) {
+        if (err?.message === 'TOKEN_EXPIRED') {
+          setGoogleAuth((prev) => ({ ...prev, accessToken: '', expiresAt: 0 }));
+          showToast('Phiên đăng nhập Google đã hết hạn, vui lòng đăng nhập lại');
+        } else {
+          showToast(`Lỗi đồng bộ YouTube: ${err?.message || 'Không xác định'}`);
+        }
+      } finally {
+        setSyncingGoogle(false);
+      }
+    },
+    [googleAuth.accessToken, googleAuth.user, showToast]
+  );
+
+  // Automatically consume Google OAuth #access_token redirect on page load
+  useEffect(() => {
+    const oauthResult = consumeGoogleOAuthHash();
+    if (!oauthResult) return;
+
+    if (oauthResult.error || !oauthResult.accessToken) {
+      if (oauthResult.error !== 'access_denied') {
+        showToast(`Đăng nhập Google không thành công (${oauthResult.error || 'lỗi'})`);
+      }
+      return;
+    }
+
+    const expiresAt = Date.now() + oauthResult.expiresIn * 1000;
+    setGoogleAuth((prev) => ({
+      ...prev,
+      accessToken: oauthResult.accessToken,
+      expiresAt,
+    }));
+    syncYouTubeAccount(oauthResult.accessToken);
+  }, []);
+
+  const signInWithGoogle = useCallback(
+    (overrideClientId?: string) => {
+      const cid = (overrideClientId || effectiveGoogleClientId).trim();
+      if (!cid) {
+        showToast('Vui lòng nhập Google OAuth Client ID trước khi đăng nhập');
+        return;
+      }
+      if (overrideClientId && overrideClientId.trim() !== settings.googleClientId) {
+        setSettings((prev) => ({ ...prev, googleClientId: overrideClientId.trim() }));
+      }
+      try {
+        startGoogleOAuthRedirect(cid);
+      } catch (err: any) {
+        showToast(err?.message || 'Không thể mở trang đăng nhập Google');
+      }
+    },
+    [effectiveGoogleClientId, settings.googleClientId, showToast]
+  );
+
+  const signOutGoogle = useCallback(() => {
+    setGoogleAuth({ accessToken: '', expiresAt: 0, user: null, lastSyncedAt: null });
+    setGooglePlaylists([]);
+    showToast('Đã đăng xuất tài khoản Google');
+  }, [showToast]);
+
+  const createGoogleYouTubePlaylist = useCallback(
+    async (
+      title: string,
+      description = '',
+      privacy: 'private' | 'unlisted' | 'public' = 'private',
+      initialVideo?: VideoItem
+    ): Promise<PlaylistItem | null> => {
+      if (!isGoogleTokenValid || !googleAuth.accessToken) {
+        showToast('Phiên Google hết hạn — vui lòng đăng nhập lại');
+        return null;
+      }
+      try {
+        const created = await createYouTubeAccountPlaylist(
+          googleAuth.accessToken,
+          title,
+          description,
+          privacy
+        );
+        if (initialVideo) {
+          await addVideoToYouTubeAccountPlaylist(
+            googleAuth.accessToken,
+            created.id,
+            initialVideo.id
+          );
+          created.thumbnail = initialVideo.thumbnail;
+          created.videoCountText = '1 video';
+        }
+        setGooglePlaylists((prev) => [created, ...prev]);
+        showToast(`Đã tạo playlist "${created.title}" trên YouTube`);
+        return created;
+      } catch (err: any) {
+        showToast(`Không tạo được playlist YouTube: ${err?.message || 'Lỗi API'}`);
+        return null;
+      }
+    },
+    [isGoogleTokenValid, googleAuth.accessToken, showToast]
+  );
+
+  const addVideoToGooglePlaylist = useCallback(
+    async (playlistId: string, video: VideoItem): Promise<boolean> => {
+      if (!isGoogleTokenValid || !googleAuth.accessToken) {
+        showToast('Phiên Google hết hạn — vui lòng đăng nhập lại');
+        return false;
+      }
+      try {
+        await addVideoToYouTubeAccountPlaylist(googleAuth.accessToken, playlistId, video.id);
+        setGooglePlaylists((prev) =>
+          prev.map((pl) => {
+            if (pl.id !== playlistId) return pl;
+            const currentCount = parseInt(pl.videoCountText, 10);
+            return {
+              ...pl,
+              thumbnail: pl.thumbnail || video.thumbnail,
+              videoCountText: Number.isNaN(currentCount)
+                ? pl.videoCountText
+                : `${currentCount + 1} video`,
+            };
+          })
+        );
+        const plName = googlePlaylists.find((p) => p.id === playlistId)?.title || 'YouTube';
+        showToast(`Đã thêm vào playlist YouTube "${plName}"`);
+        return true;
+      } catch (err: any) {
+        showToast(`Không thể thêm vào YouTube: ${err?.message || 'Lỗi API'}`);
+        return false;
+      }
+    },
+    [isGoogleTokenValid, googleAuth.accessToken, googlePlaylists, showToast]
+  );
 
   const setActiveTab = useCallback((tab: MainTab) => {
     setActiveTabState(tab);
@@ -756,6 +995,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         setSaveModalVideo,
         toastMessage,
         showToast,
+        googleUser: googleAuth.user,
+        googleAccessToken: isGoogleTokenValid ? googleAuth.accessToken : null,
+        isGoogleTokenValid,
+        googlePlaylists,
+        syncingGoogle,
+        lastSyncedAt: googleAuth.lastSyncedAt,
+        effectiveGoogleClientId,
+        signInWithGoogle,
+        signOutGoogle,
+        syncYouTubeAccount,
+        createGoogleYouTubePlaylist,
+        addVideoToGooglePlaylist,
         settings,
         updateSettings,
         exportUserData,

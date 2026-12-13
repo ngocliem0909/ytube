@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import {
   Check,
   Clock,
+  Cloud,
   ExternalLink,
   Heart,
   ListEnd,
@@ -177,19 +178,28 @@ export const SaveToPlaylistModal: React.FC = () => {
     customPlaylists,
     toggleVideoInPlaylist,
     createPlaylist,
+    googlePlaylists,
+    isGoogleTokenValid,
+    addVideoToGooglePlaylist,
+    createGoogleYouTubePlaylist,
   } = useApp();
 
   const [newName, setNewName] = useState('');
   const [creating, setCreating] = useState(false);
+  const [savingYtId, setSavingYtId] = useState<string | null>(null);
 
   if (!saveModalVideo) return null;
 
   const inWatchLater = watchLater.some((v) => v.id === saveModalVideo.id);
 
-  const handleCreate = (e: React.FormEvent) => {
+  const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newName.trim()) return;
-    createPlaylist(newName, '', saveModalVideo);
+    if (isGoogleTokenValid) {
+      await createGoogleYouTubePlaylist(newName, '', 'private', saveModalVideo);
+    } else {
+      createPlaylist(newName, '', saveModalVideo);
+    }
     setNewName('');
     setCreating(false);
   };
@@ -232,6 +242,35 @@ export const SaveToPlaylistModal: React.FC = () => {
               {inWatchLater && <Check className="w-3.5 h-3.5" />}
             </span>
           </button>
+
+          {isGoogleTokenValid && googlePlaylists.length > 0 && (
+            <div className="pt-2 pb-1 space-y-1 border-t border-white/[0.06]">
+              <p className="px-3 text-[11px] font-semibold uppercase tracking-wider text-emerald-400 flex items-center gap-1.5">
+                <Cloud className="w-3.5 h-3.5" />
+                Playlist tài khoản YouTube
+              </p>
+              {googlePlaylists.map((pl) => (
+                <button
+                  key={pl.id}
+                  disabled={savingYtId === pl.id}
+                  onClick={async () => {
+                    setSavingYtId(pl.id);
+                    await addVideoToGooglePlaylist(pl.id, saveModalVideo);
+                    setSavingYtId(null);
+                  }}
+                  className="w-full flex items-center justify-between px-3 py-2.5 rounded-xl hover:bg-white/[0.06] cursor-pointer disabled:opacity-50"
+                >
+                  <div className="text-left min-w-0 pr-3">
+                    <p className="text-sm font-medium text-white truncate">{pl.title}</p>
+                    <p className="text-xs text-[#8e929f]">{pl.videoCountText}</p>
+                  </div>
+                  <span className="text-xs font-semibold text-[#38a8ff] shrink-0">
+                    {savingYtId === pl.id ? 'Đang lưu...' : '+ Thêm'}
+                  </span>
+                </button>
+              ))}
+            </div>
+          )}
 
           {customPlaylists.map((pl) => {
             const checked = pl.videos.some((v) => v.id === saveModalVideo.id);
