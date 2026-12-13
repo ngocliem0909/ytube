@@ -45,6 +45,7 @@ declare global {
 
 let ytApiPromise: Promise<any> | null = null;
 function loadYouTubeIframeAPI(): Promise<any> {
+  if (typeof window === 'undefined') return Promise.resolve(null);
   if (window.YT && window.YT.Player) return Promise.resolve(window.YT);
   if (ytApiPromise) return ytApiPromise;
   ytApiPromise = new Promise((resolve) => {
@@ -53,11 +54,19 @@ function loadYouTubeIframeAPI(): Promise<any> {
       if (prev) prev();
       resolve(window.YT);
     };
-    const tag = document.createElement('script');
-    tag.src = 'https://www.youtube.com/iframe_api';
-    document.head.appendChild(tag);
+    if (!document.querySelector('script[src="https://www.youtube.com/iframe_api"]')) {
+      const tag = document.createElement('script');
+      tag.src = 'https://www.youtube.com/iframe_api';
+      tag.async = true;
+      document.head.appendChild(tag);
+    }
   });
   return ytApiPromise;
+}
+
+// Eagerly preload YouTube IFrame API on app startup so the first video starts immediately
+if (typeof window !== 'undefined') {
+  loadYouTubeIframeAPI();
 }
 
 function parseTimestamp(str: string): number {
@@ -145,6 +154,9 @@ export const VideoPlayerOverlay: React.FC = () => {
 
   const playerContainerRef = useRef<HTMLDivElement | null>(null);
   const playerRef = useRef<any>(null);
+  const playerReadyRef = useRef(false);
+  const pendingLoadRef = useRef<{ videoId: string; startSeconds: number } | null>(null);
+  const playKickTimersRef = useRef<number[]>([]);
   const activeVideoRef = useRef<VideoItem | null>(activeVideo);
   const playNextRef = useRef(playNext);
   const playPrevRef = useRef(playPrev);
@@ -190,7 +202,16 @@ export const VideoPlayerOverlay: React.FC = () => {
 
   // Mount & manage YouTube IFrame Player API
   useEffect(() => {
+    const clearKickTimers = () => {
+      playKickTimersRef.current.forEach((id) => window.clearTimeout(id));
+      playKickTimersRef.current = [];
+    };
+
+    clearKickTimers();
+
     if (!activeVideo) {
+      playerReadyRef.current = false;
+      pendingLoadRef.current = null;
       if (playerRef.current) {
         try {
           playerRef.current.destroy();
@@ -213,23 +234,93 @@ export const VideoPlayerOverlay: React.FC = () => {
         : 0;
 
     let cancelled = false;
+    shouldPlayRef.current = true;
+    resumeAttemptsRef.current = 0;
 
-    loadYouTubeIframeAPI().then((YT) => {
-      if (cancelled) return;
+    // Watchdog: if YouTube stays in UNSTARTED (-1) or CUED (5) on mobile Safari,
+    // gently kick playVideo(); if OS strictly requires tap, uncover native Play button.
+    const scheduleAutoplayWatchdog = () => {
+      clearKickTimers();
+      const t1 = window.setTimeout(() => {
+        if (cancelled || !shouldPlayRef.current || !playerReadyRef.current) return;
+        try {
+          const st = playerRef.current?.getPlayerState?.();
+          if (st === -1 || st === 5 || st === 2) {
+            playerRef.current?.playVideo?.();
+          }
+        } catch {
+          // ignore
+        }
+      }, 450);
 
-      if (playerRef.current && typeof playerRef.current.loadVideoById === 'function') {
-        playerRef.current.loadVideoById({
-          videoId: activeVideo.id,
-          startSeconds: startSec,
-        });
-        setIsPlaying(true);
+      const t2 = window.setTimeout(() => {
+        if (cancelled || !shouldPlayRef.current || !playerReadyRef.current) return;
+        try {
+          const st = playerRef.current?.getPlayerState?.();
+          if (st === -1 || st === 5) {
+            playerRef.current?.playVideo?.();
+          }
+        } catch {
+          // ignore
+        }
+      }, 1050);
+
+      const t3 = window.setTimeout(() => {
+        if (cancelled || !playerReadyRef.current) return;
+        try {
+          const st = playerRef.current?.getPlayerState?.();
+          // If still not playing or buffering, mark isPlaying=false so native Play button is uncovered
+          if (st !== 1 && st !== 3) {
+            setIsPlaying(false);
+          }
+        } catch {
+          // ignore
+        }
+      }, 1700);
+
+      playKickTimersRef.current = [t1, t2, t3];
+    };
+
+    const initOrLoadPlayer = (YT: any) => {
+      if (cancelled || !YT?.Player) return;
+
+      // Case 1: Player exists & is ready -> switch video synchronously!
+      if (playerRef.current && playerReadyRef.current && typeof playerRef.current.loadVideoById === 'function') {
+        try {
+          pendingLoadRef.current = null;
+          playerRef.current.loadVideoById({
+            videoId: activeVideo.id,
+            startSeconds: startSec,
+          });
+          playerRef.current.playVideo();
+          scheduleAutoplayWatchdog();
+          return;
+        } catch {
+          // Fall through to recreate player cleanly if existing instance became stale
+          try {
+            playerRef.current.destroy();
+          } catch {
+            // ignore
+          }
+          playerRef.current = null;
+          playerReadyRef.current = false;
+        }
+      }
+
+      // Case 2: Player is currently booting (not yet fired onReady) -> queue latest video!
+      if (playerRef.current && !playerReadyRef.current) {
+        pendingLoadRef.current = { videoId: activeVideo.id, startSeconds: startSec };
         return;
       }
 
+      // Case 3: Mount fresh YT.Player
       if (!playerContainerRef.current) return;
       playerContainerRef.current.innerHTML = '';
       const mountEl = document.createElement('div');
       playerContainerRef.current.appendChild(mountEl);
+      playerReadyRef.current = false;
+      pendingLoadRef.current = null;
+      setIsPlaying(false);
 
       playerRef.current = new YT.Player(mountEl, {
         width: '100%',
@@ -246,24 +337,36 @@ export const VideoPlayerOverlay: React.FC = () => {
         },
         events: {
           onReady: (e: any) => {
+            playerReadyRef.current = true;
             try {
-              shouldPlayRef.current = true;
-              resumeAttemptsRef.current = 0;
               e.target.setPlaybackRate(playbackSpeed);
+              if (pendingLoadRef.current) {
+                const pending = pendingLoadRef.current;
+                pendingLoadRef.current = null;
+                e.target.loadVideoById(pending);
+              }
               e.target.playVideo();
-              if (bgPlaybackRef.current) startBackgroundKeepAlive();
+              scheduleAutoplayWatchdog();
             } catch {
               // ignore
             }
           },
           onStateChange: (e: any) => {
-            // 1 = PLAYING, 2 = PAUSED, 0 = ENDED
+            // -1 = UNSTARTED, 0 = ENDED, 1 = PLAYING, 2 = PAUSED, 3 = BUFFERING, 5 = CUED
             if (e.data === 1) {
+              clearKickTimers();
               setIsPlaying(true);
               shouldPlayRef.current = true;
               resumeAttemptsRef.current = 0;
               updateMediaSessionPlaybackState('playing');
               if (bgPlaybackRef.current) startBackgroundKeepAlive();
+            } else if (e.data === 5 && shouldPlayRef.current) {
+              // Video cued instead of autoplaying -> kick playback immediately
+              try {
+                e.target.playVideo();
+              } catch {
+                // ignore
+              }
             } else if (e.data === 2) {
               // If the browser/YouTube auto-paused when app went to background, auto-resume!
               if (document.hidden && bgPlaybackRef.current && shouldPlayRef.current && resumeAttemptsRef.current < 3) {
@@ -298,10 +401,18 @@ export const VideoPlayerOverlay: React.FC = () => {
           },
         },
       });
-    });
+    };
+
+    // Run synchronously when YT API is already preloaded (preserves iOS user-gesture token!)
+    if (window.YT && window.YT.Player) {
+      initOrLoadPlayer(window.YT);
+    } else {
+      loadYouTubeIframeAPI().then((YT) => initOrLoadPlayer(YT));
+    }
 
     return () => {
       cancelled = true;
+      clearKickTimers();
     };
   }, [activeVideo?.id]);
 
@@ -470,7 +581,7 @@ export const VideoPlayerOverlay: React.FC = () => {
   // Attach non-passive touch listeners to the video gesture layer so iOS Safari
   // lets us drag smoothly downward without page rubber-banding.
   useEffect(() => {
-    if (!activeVideo || playerMinimized || controlsUnlocked) return;
+    if (!activeVideo || playerMinimized || controlsUnlocked || !isPlaying) return;
     const el = videoGestureRef.current;
     if (!el) return;
 
@@ -550,7 +661,7 @@ export const VideoPlayerOverlay: React.FC = () => {
       el.removeEventListener('touchend', onTouchEnd);
       el.removeEventListener('touchcancel', onTouchEnd);
     };
-  }, [activeVideo?.id, playerMinimized, controlsUnlocked, setPlayerMinimized]);
+  }, [activeVideo?.id, playerMinimized, controlsUnlocked, isPlaying, setPlayerMinimized]);
 
   if (!activeVideo) return null;
 
@@ -803,8 +914,8 @@ export const VideoPlayerOverlay: React.FC = () => {
             >
               <div ref={playerContainerRef} className="w-full h-full" />
 
-              {/* Mobile Swipe-Down Gesture Layer over main video area (leaves bottom 44px open for YouTube seekbar & fullscreen; tap unlocks full iframe for 4.5s) */}
-              {!playerMinimized && !controlsUnlocked && (
+              {/* Mobile Swipe-Down Gesture Layer over main video area — only armed while playing so native Play button is never blocked if paused/unstarted */}
+              {!playerMinimized && !controlsUnlocked && isPlaying && (
                 <div
                   ref={videoGestureRef}
                   className="lg:hidden absolute inset-x-0 top-0 bottom-11 z-10 touch-none"

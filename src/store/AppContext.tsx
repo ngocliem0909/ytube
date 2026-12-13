@@ -1,6 +1,5 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import {
-  startBackgroundKeepAlive,
   stopBackgroundKeepAlive,
   updateMediaSessionMetadata,
 } from '../utils/backgroundAudio';
@@ -292,9 +291,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const playVideo = useCallback(
     (video: VideoItem, newQueue?: VideoItem[], startIndex?: number) => {
-      if (settings.backgroundPlayback) {
-        startBackgroundKeepAlive();
-      }
       updateMediaSessionMetadata(video);
       setActiveVideo(video);
       setPlayerMinimized(false);
@@ -331,7 +327,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         return [entry, ...prev.filter((h) => h.video.id !== video.id)].slice(0, 100);
       });
     },
-    [settings.backgroundPlayback]
+    []
   );
 
   const addToQueue = useCallback(
