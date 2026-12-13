@@ -113,7 +113,7 @@ const AppShell: React.FC = () => {
       <div className="flex-1 max-w-7xl w-full mx-auto flex">
         <DesktopSidebar />
         <main
-          className={`flex-1 min-w-0 px-4 lg:px-6 ${
+          className={`flex-1 min-w-0 w-full max-w-full overflow-x-clip px-4 lg:px-6 ${
             activeVideo && playerMinimized ? 'pb-40 lg:pb-24' : 'pb-24 lg:pb-10'
           }`}
         >

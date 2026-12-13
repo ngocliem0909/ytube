@@ -122,7 +122,7 @@ export const SearchModal: React.FC = () => {
   if (!searchOpen) return null;
 
   return (
-    <div className="fixed inset-0 z-50 bg-[#0b0c10] flex flex-col">
+    <div className="fixed inset-0 w-full max-w-[100vw] overflow-x-hidden z-50 bg-[#0b0c10] flex flex-col">
       {/* Top Search Input Bar */}
       <div className="sticky top-0 z-20 bg-[#0b0c10]/95 backdrop-blur-xl border-b border-white/[0.06] px-3 pb-2.5 pt-[calc(0.625rem+env(safe-area-inset-top))]">
         <div className="max-w-4xl mx-auto flex items-center gap-2">
@@ -148,7 +148,7 @@ export const SearchModal: React.FC = () => {
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               placeholder="Tìm video YouTube hoặc dán link youtube.com..."
-              className="flex-1 bg-transparent text-sm text-white placeholder-[#7c8190] focus:outline-none"
+              className="flex-1 min-w-0 bg-transparent text-[16px] sm:text-sm text-white placeholder-[#7c8190] focus:outline-none"
             />
             {query && (
               <button

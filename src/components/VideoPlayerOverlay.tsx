@@ -734,8 +734,10 @@ export const VideoPlayerOverlay: React.FC = () => {
         }
         className={
           playerMinimized
-            ? 'fixed bottom-[76px] lg:bottom-4 right-3 left-3 sm:left-auto sm:w-[390px] z-40 rounded-2xl bg-[#14161f]/95 backdrop-blur-2xl border border-white/[0.12] shadow-2xl shadow-black/70 overflow-hidden transition-all'
-            : 'fixed inset-0 z-50 bg-[#0b0c10] overflow-y-auto overscroll-y-contain will-change-transform'
+            ? 'fixed bottom-[76px] lg:bottom-4 right-3 left-3 sm:left-auto sm:w-[390px] max-w-[calc(100vw-24px)] z-40 rounded-2xl bg-[#14161f]/95 backdrop-blur-2xl border border-white/[0.12] shadow-2xl shadow-black/70 overflow-hidden transition-all'
+            : `fixed inset-0 w-full max-w-full z-50 bg-[#0b0c10] overflow-y-auto overflow-x-hidden overscroll-y-contain ${
+                isDragging ? 'will-change-transform' : ''
+              }`
         }
       >
         {/* Top bar when expanded (also draggable downward) */}
@@ -785,12 +787,12 @@ export const VideoPlayerOverlay: React.FC = () => {
         <div
           className={
             playerMinimized
-              ? 'flex items-center gap-3 p-2'
-              : 'max-w-7xl mx-auto lg:grid lg:grid-cols-12 lg:gap-6 lg:px-6 lg:py-5 pb-12'
+              ? 'flex items-center gap-3 p-2 w-full min-w-0'
+              : 'w-full max-w-7xl mx-auto lg:grid lg:grid-cols-12 lg:gap-6 lg:px-6 lg:py-5 pb-12 overflow-x-hidden'
           }
         >
           {/* Left Column: Video Frame + Metadata */}
-          <div className={playerMinimized ? 'w-28 shrink-0' : 'lg:col-span-8'}>
+          <div className={playerMinimized ? 'w-28 shrink-0' : 'w-full min-w-0 lg:col-span-8'}>
             {/* Persistent IFrame Container */}
             <div
               className={`relative bg-black overflow-hidden ${
@@ -820,9 +822,9 @@ export const VideoPlayerOverlay: React.FC = () => {
 
             {/* Expanded Video Metadata & Action Bar */}
             {!playerMinimized && (
-              <div className="px-4 lg:px-0 pt-4 space-y-4">
-                <div>
-                  <h1 className="text-[17px] sm:text-[20px] font-bold text-white leading-snug">
+              <div className="w-full min-w-0 px-4 lg:px-0 pt-4 space-y-4">
+                <div className="min-w-0">
+                  <h1 className="text-[17px] sm:text-[20px] font-bold text-white leading-snug break-words">
                     {v.title}
                   </h1>
                   <p className="text-[13px] text-[#8e929f] mt-1.5">
@@ -882,7 +884,7 @@ export const VideoPlayerOverlay: React.FC = () => {
                 </div>
 
                 {/* Quick Action Pills */}
-                <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1">
+                <div className="w-full max-w-full flex items-center gap-2 overflow-x-auto no-scrollbar pb-1">
                   <button
                     onClick={() => toggleLike(v)}
                     className={`shrink-0 flex items-center gap-1.5 px-3.5 py-2 rounded-full text-[13px] font-medium transition cursor-pointer ${
@@ -1069,7 +1071,7 @@ export const VideoPlayerOverlay: React.FC = () => {
                 )}
 
                 {/* Expandable Description with Clickable Timestamps */}
-                <div className="rounded-2xl bg-white/[0.045] border border-white/[0.06] p-3.5">
+                <div className="w-full min-w-0 overflow-hidden rounded-2xl bg-white/[0.045] border border-white/[0.06] p-3.5">
                   <div className="flex items-center justify-between mb-1.5">
                     <span className="text-xs font-semibold text-[#c2c6d4] uppercase tracking-wide">
                       Mô tả video
@@ -1082,7 +1084,7 @@ export const VideoPlayerOverlay: React.FC = () => {
                     </button>
                   </div>
                   <p
-                    className={`text-[13px] text-[#cfd3de] whitespace-pre-line leading-relaxed ${
+                    className={`text-[13px] text-[#cfd3de] whitespace-pre-line break-words [overflow-wrap:anywhere] leading-relaxed ${
                       descExpanded ? '' : 'line-clamp-3'
                     }`}
                   >
@@ -1133,7 +1135,7 @@ export const VideoPlayerOverlay: React.FC = () => {
 
           {/* Right Column: Related Videos & Queue (Expanded only) */}
           {!playerMinimized && (
-            <div className="lg:col-span-4 px-4 lg:px-0 mt-6 lg:mt-0 space-y-3">
+            <div className="w-full min-w-0 lg:col-span-4 px-4 lg:px-0 mt-6 lg:mt-0 space-y-3">
               <div className="flex items-center gap-2">
                 <button
                   onClick={() => setSideTab('related')}
