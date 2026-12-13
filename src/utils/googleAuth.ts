@@ -162,6 +162,48 @@ export async function fetchGoogleUserProfile(accessToken: string): Promise<Googl
   );
 }
 
+function extractPlayablePlaylistItems(rawItems: any[]): {
+  items: { id: string; raw: any }[];
+  unavailableCount: number;
+  duplicateCount: number;
+} {
+  const items: { id: string; raw: any }[] = [];
+  const seen = new Set<string>();
+  let unavailableCount = 0;
+  let duplicateCount = 0;
+
+  for (const it of rawItems) {
+    const id = it.contentDetails?.videoId || it.snippet?.resourceId?.videoId;
+    if (!id) {
+      unavailableCount += 1;
+      continue;
+    }
+    const title = (it.snippet?.title || '').trim();
+    const priv = it.status?.privacyStatus;
+    const hasThumbs = Object.keys(it.snippet?.thumbnails || {}).length > 0;
+
+    if (
+      title === 'Deleted video' ||
+      title === 'Private video' ||
+      priv === 'privacyStatusUnspecified' ||
+      priv === 'private' ||
+      !hasThumbs
+    ) {
+      unavailableCount += 1;
+      continue;
+    }
+
+    if (seen.has(id)) {
+      duplicateCount += 1;
+      continue;
+    }
+    seen.add(id);
+    items.push({ id, raw: it });
+  }
+
+  return { items, unavailableCount, duplicateCount };
+}
+
 export async function fetchMyYouTubePlaylists(accessToken: string): Promise<PlaylistItem[]> {
   const playlists: PlaylistItem[] = [];
   let pageToken = '';
@@ -193,51 +235,51 @@ export async function fetchMyYouTubePlaylists(accessToken: string): Promise<Play
     if (!pageToken) break;
   }
 
-  // Refine playable counts for playlists with <= 50 raw items (filters out deleted/private videos
-  // so card badge matches the actual playable list inside!)
-  const enriched = await Promise.all(
-    playlists.map(async (pl) => {
-      const rawCount = parseInt(pl.videoCountText, 10) || 0;
-      if (rawCount === 0 || rawCount > 50) return pl;
-      try {
+  // Refine playable counts in controlled batches (5 at a time) to avoid burst rate limits,
+  // using the EXACT same playable + dedupe logic as PlaylistDetailView!
+  const enriched: PlaylistItem[] = [...playlists];
+  const CONCURRENCY = 5;
+
+  for (let start = 0; start < playlists.length; start += CONCURRENCY) {
+    const batch = playlists.slice(start, start + CONCURRENCY);
+    const results = await Promise.all(
+      batch.map(async (pl) => {
+        const rawCount = parseInt(pl.videoCountText, 10) || 0;
+        if (rawCount === 0 || rawCount > 50) return pl;
         const qs = new URLSearchParams({
-          part: 'snippet,status',
+          part: 'snippet,contentDetails,status',
           playlistId: pl.id,
           maxResults: '50',
         });
-        const itemsRes = await googleApiFetch<any>(
-          `${YT_API_BASE}/playlistItems?${qs.toString()}`,
-          accessToken
-        );
-        const items = itemsRes.items || [];
-        let playable = 0;
-        let firstThumb = pl.thumbnail;
-        for (const it of items) {
-          const title = it.snippet?.title || '';
-          const priv = it.status?.privacyStatus;
-          if (
-            title === 'Deleted video' ||
-            title === 'Private video' ||
-            priv === 'privacyStatusUnspecified' ||
-            priv === 'private'
-          ) {
-            continue;
-          }
-          playable += 1;
-          if (!firstThumb) {
-            firstThumb = pickBestThumb(it.snippet?.thumbnails, it.snippet?.resourceId?.videoId);
+        for (let attempt = 0; attempt < 2; attempt++) {
+          try {
+            const itemsRes = await googleApiFetch<any>(
+              `${YT_API_BASE}/playlistItems?${qs.toString()}`,
+              accessToken
+            );
+            const { items } = extractPlayablePlaylistItems(itemsRes.items || []);
+            const firstThumb =
+              items[0]
+                ? pickBestThumb(items[0].raw.snippet?.thumbnails, items[0].id)
+                : pl.thumbnail;
+            return {
+              ...pl,
+              thumbnail: firstThumb || pl.thumbnail,
+              videoCountText: `${items.length} video`,
+            };
+          } catch {
+            if (attempt === 0) {
+              await new Promise((r) => setTimeout(r, 250));
+            }
           }
         }
-        return {
-          ...pl,
-          thumbnail: firstThumb || pl.thumbnail,
-          videoCountText: `${playable} video`,
-        };
-      } catch {
         return pl;
-      }
-    })
-  );
+      })
+    );
+    results.forEach((res, idx) => {
+      enriched[start + idx] = res;
+    });
+  }
 
   return enriched;
 }
@@ -278,9 +320,8 @@ export async function fetchYouTubePlaylistVideosAuthed(
     if (!pageToken) break;
   }
 
-  const videoIds = rawItems
-    .map((it) => it.contentDetails?.videoId || it.snippet?.resourceId?.videoId)
-    .filter((id): id is string => Boolean(id));
+  const { items: playableItems, unavailableCount } = extractPlayablePlaylistItems(rawItems);
+  const videoIds = playableItems.map((x) => x.id);
 
   // 3. Batch-fetch durations & view counts for those video IDs
   const statsMap = new Map<string, { duration: string; seconds: number; views: string }>();
@@ -301,28 +342,11 @@ export async function fetchYouTubePlaylistVideosAuthed(
     }
   }
 
-  const videos: VideoItem[] = [];
-  const seen = new Set<string>();
-  let unavailableCount = 0;
-  for (const it of rawItems) {
-    const id = it.contentDetails?.videoId || it.snippet?.resourceId?.videoId;
-    if (!id || seen.has(id)) continue;
-    const title = it.snippet?.title || '';
-    const priv = it.status?.privacyStatus;
-    if (
-      title === 'Deleted video' ||
-      title === 'Private video' ||
-      priv === 'privacyStatusUnspecified' ||
-      priv === 'private'
-    ) {
-      unavailableCount += 1;
-      continue;
-    }
-    seen.add(id);
+  const videos: VideoItem[] = playableItems.map(({ id, raw: it }) => {
     const st = statsMap.get(id);
-    videos.push({
+    return {
       id,
-      title: title || 'YouTube Video',
+      title: it.snippet?.title || 'YouTube Video',
       thumbnail: pickBestThumb(it.snippet?.thumbnails, id),
       duration: st?.duration || '',
       durationSeconds: st?.seconds || 0,
@@ -332,8 +356,8 @@ export async function fetchYouTubePlaylistVideosAuthed(
         it.snippet?.videoOwnerChannelTitle || it.snippet?.channelTitle || 'YouTube',
       channelId: it.snippet?.videoOwnerChannelId || '',
       channelAvatar: '',
-    });
-  }
+    };
+  });
 
   return {
     title: plMeta?.snippet?.title || 'Danh sách phát YouTube',
