@@ -1674,22 +1674,8 @@ export const VideoPlayerOverlay: React.FC = () => {
               </button>
             </div>
 
-            {/* Bottom Utility Buttons: Queue List, OLED Screen-Off, Speed, Sleep Timer */}
+            {/* Bottom Utility Buttons: OLED Screen-Off, Speed, Sleep Timer, Queue List */}
             <div className="w-full grid grid-cols-4 gap-2 pt-2">
-              <button
-                onClick={() => {
-                  setQueueSelectMode(false);
-                  setSelectedQueueIndices([]);
-                  setAudioQueueOpen(true);
-                }}
-                className="flex flex-col items-center gap-1 py-2.5 px-1.5 rounded-2xl bg-white/[0.07] hover:bg-white/[0.13] border border-white/[0.08] text-white cursor-pointer"
-              >
-                <ListMusic className="w-4 h-4 text-[#38a8ff]" />
-                <span className="text-[10.5px] font-medium whitespace-nowrap">
-                  Danh sách ({queue.length})
-                </span>
-              </button>
-
               <button
                 onClick={() => {
                   setOledDimMode(true);
@@ -1718,6 +1704,20 @@ export const VideoPlayerOverlay: React.FC = () => {
                 <Moon className="w-4 h-4 text-[#38a8ff]" />
                 <span className="text-[10.5px] font-medium whitespace-nowrap">
                   {sleepMinutes > 0 ? `${sleepMinutes} phút` : 'Hẹn giờ'}
+                </span>
+              </button>
+
+              <button
+                onClick={() => {
+                  setQueueSelectMode(false);
+                  setSelectedQueueIndices([]);
+                  setAudioQueueOpen(true);
+                }}
+                className="flex flex-col items-center gap-1 py-2.5 px-1.5 rounded-2xl bg-white/[0.07] hover:bg-white/[0.13] border border-white/[0.08] text-white cursor-pointer"
+              >
+                <ListMusic className="w-4 h-4 text-[#38a8ff]" />
+                <span className="text-[10.5px] font-medium whitespace-nowrap">
+                  Danh sách ({queue.length})
                 </span>
               </button>
             </div>
