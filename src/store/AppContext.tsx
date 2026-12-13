@@ -1,4 +1,5 @@
-import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
+import { api } from '../api';
 import {
   stopBackgroundKeepAlive,
   updateMediaSessionMetadata,
@@ -17,8 +18,10 @@ import {
 } from '../utils/googleAuth';
 import type {
   CategorySlug,
+  CloudAccount,
   CustomPlaylist,
   GoogleUserProfile,
+  LinkedYouTubeChannel,
   MainTab,
   NotificationItem,
   PlaylistItem,
@@ -41,6 +44,9 @@ const STORAGE_KEYS = {
   notifRead: 'ytube_notif_read_v1',
   googleAuth: 'ytube_google_auth_v1',
   googlePlaylists: 'ytube_google_playlists_v1',
+  cloudAccount: 'ytube_cloud_account_v1',
+  linkedChannel: 'ytube_linked_channel_v1',
+  linkedPlaylists: 'ytube_linked_playlists_v1',
 };
 
 function readStorage<T>(key: string, fallback: T): T {
@@ -184,7 +190,22 @@ interface AppContextValue {
   toastMessage: string | null;
   showToast: (msg: string) => void;
 
-  // Google YouTube Account & Sync
+  // Cloud Account (Email + Password via Cloudflare KV — zero Google Cloud Console)
+  cloudAccount: CloudAccount | null;
+  cloudSyncing: boolean;
+  loginCloudAccount: (email: string, password: string, displayName?: string) => Promise<boolean>;
+  logoutCloudAccount: () => void;
+  syncCloudNow: () => Promise<void>;
+
+  // Instant YouTube Channel Link by @handle / URL (zero Google Cloud Console)
+  linkedChannel: LinkedYouTubeChannel | null;
+  linkedChannelPlaylists: PlaylistItem[];
+  linkingChannel: boolean;
+  connectYouTubeHandle: (handleOrUrl: string) => Promise<boolean>;
+  refreshLinkedChannel: () => Promise<void>;
+  disconnectYouTubeHandle: () => void;
+
+  // Google YouTube Account & Sync (Optional OAuth for Private playlists)
   googleUser: GoogleUserProfile | null;
   googleAccessToken: string | null;
   isGoogleTokenValid: boolean;
@@ -288,6 +309,20 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   );
   const [syncingGoogle, setSyncingGoogle] = useState(false);
 
+  const [cloudAccount, setCloudAccount] = useState<CloudAccount | null>(() =>
+    readStorage<CloudAccount | null>(STORAGE_KEYS.cloudAccount, null)
+  );
+  const [cloudSyncing, setCloudSyncing] = useState(false);
+  const [linkedChannel, setLinkedChannel] = useState<LinkedYouTubeChannel | null>(() =>
+    readStorage<LinkedYouTubeChannel | null>(STORAGE_KEYS.linkedChannel, null)
+  );
+  const [linkedChannelPlaylists, setLinkedChannelPlaylists] = useState<PlaylistItem[]>(() =>
+    readStorage<PlaylistItem[]>(STORAGE_KEYS.linkedPlaylists, [])
+  );
+  const [linkingChannel, setLinkingChannel] = useState(false);
+  const cloudSyncTimerRef = useRef<number | null>(null);
+  const skipNextAutoSyncRef = useRef(false);
+
   const showToast = useCallback((msg: string) => {
     setToastMessage(msg);
   }, []);
@@ -309,6 +344,189 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   useEffect(() => writeStorage(STORAGE_KEYS.notifRead, readNotifIds), [readNotifIds]);
   useEffect(() => writeStorage(STORAGE_KEYS.googleAuth, googleAuth), [googleAuth]);
   useEffect(() => writeStorage(STORAGE_KEYS.googlePlaylists, googlePlaylists), [googlePlaylists]);
+  useEffect(() => writeStorage(STORAGE_KEYS.cloudAccount, cloudAccount), [cloudAccount]);
+  useEffect(() => writeStorage(STORAGE_KEYS.linkedChannel, linkedChannel), [linkedChannel]);
+  useEffect(() => writeStorage(STORAGE_KEYS.linkedPlaylists, linkedChannelPlaylists), [linkedChannelPlaylists]);
+
+  const buildCloudPayload = useCallback(
+    () => ({
+      history: history.slice(0, 60),
+      watchLater,
+      likedVideos: likedVideos.slice(0, 80),
+      customPlaylists,
+      savedPlaylists,
+      subscriptions,
+      linkedChannel,
+      linkedChannelPlaylists,
+    }),
+    [
+      history,
+      watchLater,
+      likedVideos,
+      customPlaylists,
+      savedPlaylists,
+      subscriptions,
+      linkedChannel,
+      linkedChannelPlaylists,
+    ]
+  );
+
+  const applyCloudData = useCallback((data: any) => {
+    if (!data || typeof data !== 'object') return;
+    skipNextAutoSyncRef.current = true;
+    if (Array.isArray(data.history)) setHistory(data.history);
+    if (Array.isArray(data.watchLater)) setWatchLater(data.watchLater);
+    if (Array.isArray(data.likedVideos)) setLikedVideos(data.likedVideos);
+    if (Array.isArray(data.customPlaylists)) setCustomPlaylists(data.customPlaylists);
+    if (Array.isArray(data.savedPlaylists)) setSavedPlaylists(data.savedPlaylists);
+    if (Array.isArray(data.subscriptions)) setSubscriptions(data.subscriptions);
+    if (data.linkedChannel) setLinkedChannel(data.linkedChannel);
+    if (Array.isArray(data.linkedChannelPlaylists)) setLinkedChannelPlaylists(data.linkedChannelPlaylists);
+  }, []);
+
+  const syncCloudNow = useCallback(async () => {
+    if (!cloudAccount?.token) return;
+    setCloudSyncing(true);
+    try {
+      const res = await api.cloudSaveSync(cloudAccount.token, buildCloudPayload());
+      setCloudAccount((prev) => (prev ? { ...prev, lastSyncedAt: res.updatedAt } : prev));
+      showToast('Đã đồng bộ dữ liệu lên YTube Cloud');
+    } catch (err: any) {
+      showToast(err?.message || 'Lỗi đồng bộ đám mây');
+    } finally {
+      setCloudSyncing(false);
+    }
+  }, [cloudAccount?.token, buildCloudPayload, showToast]);
+
+  const loginCloudAccount = useCallback(
+    async (email: string, password: string, displayName?: string): Promise<boolean> => {
+      setCloudSyncing(true);
+      try {
+        const res = await api.cloudAuth(email, password, displayName);
+        const acc: CloudAccount = {
+          email: res.account.email,
+          displayName: res.account.displayName,
+          token: res.token,
+          lastSyncedAt: res.data?.updatedAt || Date.now(),
+        };
+        setCloudAccount(acc);
+        setSettings((prev) => ({ ...prev, displayName: res.account.displayName }));
+
+        if (res.data) {
+          applyCloudData(res.data);
+          showToast(`Đăng nhập thành công! Đã tải dữ liệu của ${res.account.email}`);
+        } else {
+          // Brand new account: push current local library up to cloud immediately
+          await api.cloudSaveSync(res.token, buildCloudPayload()).catch(() => {});
+          showToast(
+            res.isNew
+              ? `Đã tạo tài khoản & đồng bộ lên đám mây (${res.account.email})`
+              : `Đăng nhập thành công (${res.account.email})`
+          );
+        }
+        return true;
+      } catch (err: any) {
+        showToast(err?.message || 'Đăng nhập không thành công');
+        return false;
+      } finally {
+        setCloudSyncing(false);
+      }
+    },
+    [applyCloudData, buildCloudPayload, showToast]
+  );
+
+  const logoutCloudAccount = useCallback(() => {
+    if (cloudAccount?.token) {
+      api.cloudLogout(cloudAccount.token);
+    }
+    setCloudAccount(null);
+    showToast('Đã đăng xuất tài khoản đồng bộ');
+  }, [cloudAccount?.token, showToast]);
+
+  // Pull latest cloud state on initial app open when signed in
+  useEffect(() => {
+    if (!cloudAccount?.token) return;
+    api
+      .cloudGetSync(cloudAccount.token)
+      .then((res) => {
+        if (res.data && (!cloudAccount.lastSyncedAt || (res.data.updatedAt || 0) > cloudAccount.lastSyncedAt)) {
+          applyCloudData(res.data);
+          setCloudAccount((prev) =>
+            prev ? { ...prev, lastSyncedAt: res.data.updatedAt || Date.now() } : prev
+          );
+        }
+      })
+      .catch(() => {});
+  }, []);
+
+  // Auto-sync to Cloudflare KV (debounced 2.5s) whenever user modifies playlists/library
+  useEffect(() => {
+    if (!cloudAccount?.token) return;
+    if (skipNextAutoSyncRef.current) {
+      skipNextAutoSyncRef.current = false;
+      return;
+    }
+    if (cloudSyncTimerRef.current) window.clearTimeout(cloudSyncTimerRef.current);
+    cloudSyncTimerRef.current = window.setTimeout(() => {
+      api
+        .cloudSaveSync(cloudAccount.token, buildCloudPayload())
+        .then((res) => {
+          setCloudAccount((prev) => (prev ? { ...prev, lastSyncedAt: res.updatedAt } : prev));
+        })
+        .catch(() => {});
+    }, 2500);
+    return () => {
+      if (cloudSyncTimerRef.current) window.clearTimeout(cloudSyncTimerRef.current);
+    };
+  }, [
+    cloudAccount?.token,
+    customPlaylists,
+    savedPlaylists,
+    watchLater,
+    likedVideos,
+    subscriptions,
+    linkedChannel,
+    linkedChannelPlaylists,
+  ]);
+
+  const connectYouTubeHandle = useCallback(
+    async (handleOrUrl: string): Promise<boolean> => {
+      if (!handleOrUrl.trim()) {
+        showToast('Vui lòng nhập @handle hoặc link kênh YouTube');
+        return false;
+      }
+      setLinkingChannel(true);
+      try {
+        const res = await api.getChannelPlaylistsByHandle(handleOrUrl.trim(), settings.region);
+        setLinkedChannel(res.channel);
+        setLinkedChannelPlaylists(res.playlists);
+        if (!cloudAccount && !googleAuth.user && res.channel.name) {
+          setSettings((prev) => ({ ...prev, displayName: res.channel.name }));
+        }
+        showToast(
+          `Đã liên kết kênh ${res.channel.name} (${res.playlists.length} playlist công khai)`
+        );
+        return true;
+      } catch (err: any) {
+        showToast(err?.message || 'Không tìm thấy kênh YouTube');
+        return false;
+      } finally {
+        setLinkingChannel(false);
+      }
+    },
+    [settings.region, cloudAccount, googleAuth.user, showToast]
+  );
+
+  const refreshLinkedChannel = useCallback(async () => {
+    if (!linkedChannel) return;
+    await connectYouTubeHandle(linkedChannel.id || linkedChannel.handle);
+  }, [linkedChannel, connectYouTubeHandle]);
+
+  const disconnectYouTubeHandle = useCallback(() => {
+    setLinkedChannel(null);
+    setLinkedChannelPlaylists([]);
+    showToast('Đã hủy liên kết kênh YouTube');
+  }, [showToast]);
 
   const effectiveGoogleClientId = (settings.googleClientId || getDefaultGoogleClientId()).trim();
   const isGoogleTokenValid = Boolean(
@@ -995,6 +1213,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         setSaveModalVideo,
         toastMessage,
         showToast,
+        cloudAccount,
+        cloudSyncing,
+        loginCloudAccount,
+        logoutCloudAccount,
+        syncCloudNow,
+        linkedChannel,
+        linkedChannelPlaylists,
+        linkingChannel,
+        connectYouTubeHandle,
+        refreshLinkedChannel,
+        disconnectYouTubeHandle,
         googleUser: googleAuth.user,
         googleAccessToken: isGoogleTokenValid ? googleAuth.accessToken : null,
         isGoogleTokenValid,

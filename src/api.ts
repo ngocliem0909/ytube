@@ -68,4 +68,52 @@ export const api = {
   getPlaylist(id: string, region: 'VN' | 'US' = 'VN') {
     return fetchJson<PlaylistDetail>(`/api/playlist/${encodeURIComponent(id)}?region=${region}`);
   },
+  getChannelPlaylistsByHandle(input: string, region: 'VN' | 'US' = 'VN') {
+    return fetchJson<{
+      channel: { id: string; name: string; handle: string; avatar: string; subscribersText: string };
+      playlists: PlaylistItem[];
+    }>(`/api/channel-playlists?input=${encodeURIComponent(input)}&region=${region}`);
+  },
+  async cloudAuth(email: string, password: string, displayName?: string) {
+    const res = await fetch('/api/account/auth', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email, password, displayName }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+    return data as {
+      token: string;
+      isNew: boolean;
+      account: { email: string; displayName: string };
+      data: any;
+    };
+  },
+  async cloudGetSync(token: string) {
+    const res = await fetch('/api/account/sync', {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+    return data as { email: string; data: any };
+  },
+  async cloudSaveSync(token: string, payload: Record<string, unknown>) {
+    const res = await fetch('/api/account/sync', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify(payload),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+    return data as { ok: boolean; updatedAt: number };
+  },
+  async cloudLogout(token: string) {
+    await fetch('/api/account/logout', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}` },
+    }).catch(() => {});
+  },
 };

@@ -1,3 +1,7 @@
 name = "ytube-app"
 compatibility_date = "2025-02-01"
 pages_build_output_dir = "dist"
+
+[[kv_namespaces]]
+binding = "YTUBE_SYNC"
+id = "25d6e713b23542b0825318d159241a2c"

@@ -840,3 +840,130 @@ export async function getHomeFeed(gl = 'VN', hl = 'vi') {
   setCache(cacheKey, result);
   return result;
 }
+
+export async function getChannelPlaylistsByHandle(
+  rawInput: string,
+  gl = 'VN',
+  hl = 'vi'
+): Promise<{
+  channel: { id: string; name: string; handle: string; avatar: string; subscribersText: string };
+  playlists: PlaylistItem[];
+}> {
+  const input = rawInput.trim();
+  if (!input) throw new Error('Vui lòng nhập @handle hoặc đường dẫn kênh YouTube');
+
+  const cacheKey = `chpl:${gl}:${hl}:${input.toLowerCase()}`;
+  const cached = getCached<any>(cacheKey);
+  if (cached) return cached;
+
+  const ctx = makeContext(gl, hl);
+  let browseId = '';
+  let handleLabel = input;
+
+  if (/^UC[a-zA-Z0-9_-]{20,}$/.test(input)) {
+    browseId = input;
+  } else {
+    let targetUrl = input;
+    if (!/^https?:\/\//i.test(targetUrl)) {
+      const clean = targetUrl.replace(/^@/, '');
+      handleLabel = `@${clean}`;
+      targetUrl = `https://www.youtube.com/@${encodeURIComponent(clean)}`;
+    }
+    const resolved = await innertubePost('navigation/resolve_url', {
+      context: ctx,
+      url: targetUrl,
+    }).catch(() => null);
+    browseId = resolved?.endpoint?.browseEndpoint?.browseId || '';
+
+    // Fallback: search channel by keyword if @handle didn't resolve directly
+    if (!browseId) {
+      const searchRes = await searchYouTube(input.replace(/^@/, ''), {
+        type: 'channel',
+        gl,
+        hl,
+        limit: 3,
+      });
+      browseId = searchRes.channels[0]?.id || '';
+    }
+  }
+
+  if (!browseId) {
+    throw new Error('Không tìm thấy kênh YouTube này. Kiểm tra lại @handle hoặc link kênh.');
+  }
+
+  const data = await innertubePost('browse', {
+    context: ctx,
+    browseId,
+    params: 'EglwbGF5bGlzdHPyBgQKAkIA',
+  });
+
+  const meta = data.metadata?.channelMetadataRenderer || {};
+  const header = data.header?.pageHeaderRenderer?.content?.pageHeaderViewModel || {};
+  const c4 = data.header?.c4TabbedHeaderRenderer || {};
+
+  const avatar =
+    bestThumbnail(meta.avatar) ||
+    bestThumbnail(header?.image?.decoratedAvatarViewModel?.avatar?.avatarViewModel?.image) ||
+    bestThumbnail(c4.avatar);
+
+  let subscribersText = textFrom(c4.subscriberCountText);
+  if (!subscribersText) {
+    const metaRows = header?.metadata?.contentMetadataViewModel?.metadataRows || [];
+    for (const row of metaRows) {
+      for (const part of row?.metadataParts || []) {
+        const txt = part?.text?.content || '';
+        if (/đăng ký|subscriber/i.test(txt)) subscribersText = txt;
+      }
+    }
+  }
+
+  const playlists: PlaylistItem[] = [];
+  const seen = new Set<string>();
+
+  function collectPlaylists(node: any) {
+    if (!node || typeof node !== 'object') return;
+    if (Array.isArray(node)) {
+      for (const child of node) collectPlaylists(child);
+      return;
+    }
+    if (node.lockupViewModel) {
+      const p = parseLockupPlaylist(node.lockupViewModel);
+      if (p && !seen.has(p.id)) {
+        seen.add(p.id);
+        p.channelName = meta.title || p.channelName;
+        p.channelId = browseId;
+        playlists.push(p);
+      }
+      return;
+    }
+    if (node.gridPlaylistRenderer || node.playlistRenderer) {
+      const p = parsePlaylistRenderer(node.gridPlaylistRenderer || node.playlistRenderer);
+      if (p && !seen.has(p.id)) {
+        seen.add(p.id);
+        p.channelName = meta.title || p.channelName;
+        p.channelId = browseId;
+        playlists.push(p);
+      }
+      return;
+    }
+    for (const val of Object.values(node)) {
+      if (val && typeof val === 'object') collectPlaylists(val);
+    }
+  }
+
+  collectPlaylists(data.contents);
+
+  const result = {
+    channel: {
+      id: browseId,
+      name: meta.title || handleLabel,
+      handle: handleLabel,
+      avatar,
+      subscribersText,
+    },
+    playlists,
+  };
+
+  setCache(cacheKey, result, 180_000);
+  return result;
+}

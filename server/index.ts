@@ -10,6 +10,7 @@ import {
   getVideoDetails,
   getChannelDetails,
   getPlaylistDetails,
+  getChannelPlaylistsByHandle,
 } from './youtube.js';
 
 const app = express();
@@ -97,6 +98,17 @@ app.get('/api/channel/:id', async (req, res) => {
   } catch (err: any) {
     console.error('[API /channel]', err?.message);
     res.status(500).json({ error: err?.message || 'Không thể tải thông tin kênh' });
+  }
+});
+
+app.get('/api/channel-playlists', async (req, res) => {
+  try {
+    const input = String(req.query.input || '').trim();
+    const { gl, hl } = getLocale(req);
+    const data = await getChannelPlaylistsByHandle(input, gl, hl);
+    res.json(data);
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || 'Không thể tải playlist của kênh' });
   }
 });
 

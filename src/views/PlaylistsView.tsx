@@ -29,6 +29,11 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({ featuredPlaylists 
     likedVideos,
     customPlaylists,
     savedPlaylists,
+    linkedChannel,
+    linkedChannelPlaylists,
+    linkingChannel,
+    refreshLinkedChannel,
+    cloudAccount,
     googleUser,
     isGoogleTokenValid,
     googlePlaylists,
@@ -236,6 +241,40 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({ featuredPlaylists 
         </form>
       )}
 
+      {/* Linked YouTube Channel Playlists (Zero Google Cloud Console!) */}
+      {linkedChannel && (
+        <section className="space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 min-w-0">
+              <Cloud className="w-4 h-4 text-[#ff4d52] shrink-0" />
+              <h2 className="text-base font-bold text-white truncate">
+                Playlist kênh {linkedChannel.name} ({linkedChannelPlaylists.length})
+              </h2>
+            </div>
+            <button
+              disabled={linkingChannel}
+              onClick={refreshLinkedChannel}
+              className="shrink-0 flex items-center gap-1.5 px-3 py-1.5 rounded-full pill-glass text-xs font-semibold text-[#38a8ff] cursor-pointer disabled:opacity-50"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${linkingChannel ? 'animate-spin' : ''}`} />
+              <span>Làm mới</span>
+            </button>
+          </div>
+
+          {linkedChannelPlaylists.length === 0 ? (
+            <p className="text-sm text-[#8e929f] py-2">
+              Kênh này chưa có playlist công khai nào (bạn có thể chuyển playlist trên YouTube sang Công khai hoặc dùng nút "Nhập link").
+            </p>
+          ) : (
+            <div className="flex gap-3.5 overflow-x-auto no-scrollbar pb-1 -mx-4 px-4">
+              {linkedChannelPlaylists.map((pl) => (
+                <PlaylistCard key={pl.id} playlist={pl} />
+              ))}
+            </div>
+          )}
+        </section>
+      )}
+
       {/* Google YouTube Account Synced Playlists Banner / Section */}
       {googleUser ? (
         <section className="space-y-3">
@@ -311,27 +350,27 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({ featuredPlaylists 
             </div>
           )}
         </section>
-      ) : (
+      ) : !linkedChannel && !cloudAccount ? (
         <button
           onClick={() => setActiveTab('profile')}
           className="w-full flex items-center justify-between gap-3 p-4 rounded-2xl bg-gradient-to-r from-[#1d9bf0]/15 via-[#171c2d] to-[#ee272b]/15 border border-[#1d9bf0]/30 text-left hover:border-[#1d9bf0]/60 transition cursor-pointer"
         >
           <div className="flex items-center gap-3 min-w-0">
-            <div className="w-10 h-10 rounded-full bg-white flex items-center justify-center shrink-0">
-              <Cloud className="w-5 h-5 text-[#1d9bf0]" />
+            <div className="w-10 h-10 rounded-full bg-white/10 flex items-center justify-center shrink-0">
+              <Cloud className="w-5 h-5 text-[#38a8ff]" />
             </div>
             <div className="min-w-0">
-              <p className="text-sm font-bold text-white">Đồng bộ Playlist từ tài khoản Google YouTube</p>
+              <p className="text-sm font-bold text-white">Đồng bộ Playlist đám mây & Kênh YouTube</p>
               <p className="text-xs text-[#9ba0ae] mt-0.5">
-                Đăng nhập trong tab Tôi để tải toàn bộ playlist (kể cả Riêng tư) & đồng bộ 2 chiều
+                Đăng nhập nhanh bằng Email hoặc liên kết @handle YouTube — không cần Google Cloud
               </p>
             </div>
           </div>
           <span className="shrink-0 px-3 py-1.5 rounded-full pill-active-blue text-xs font-semibold text-white">
-            Đăng nhập
+            Mở ngay
           </span>
         </button>
-      )}
+      ) : null}
 
       {/* System Smart Playlists: Watch Later & Liked */}
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">

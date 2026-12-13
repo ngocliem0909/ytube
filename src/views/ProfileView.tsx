@@ -1,8 +1,11 @@
 import React, { useRef, useState } from 'react';
 import {
+  AtSign,
   CheckCircle2,
+  ChevronDown,
   ChevronRight,
   Clock,
+  Cloud,
   Copy,
   Download,
   Globe,
@@ -11,7 +14,9 @@ import {
   History,
   KeyRound,
   ListMusic,
+  Lock,
   LogOut,
+  Mail,
   PlayCircle,
   RefreshCw,
   Settings,
@@ -23,27 +28,6 @@ import {
 import { useApp } from '../store/AppContext';
 import { getOAuthRedirectUri } from '../utils/googleAuth';
 
-const GoogleGIcon: React.FC<{ className?: string }> = ({ className = 'w-4 h-4' }) => (
-  <svg viewBox="0 0 24 24" className={className} aria-hidden="true">
-    <path
-      fill="#4285F4"
-      d="M23.49 12.27c0-.79-.07-1.54-.2-2.27H12v4.51h6.47c-.29 1.48-1.14 2.73-2.4 3.58v3h3.86c2.26-2.09 3.56-5.17 3.56-8.82z"
-    />
-    <path
-      fill="#34A853"
-      d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.86-3c-1.08.72-2.45 1.16-4.07 1.16-3.13 0-5.78-2.11-6.73-4.96H1.29v3.09C3.26 21.3 7.31 24 12 24z"
-    />
-    <path
-      fill="#FBBC05"
-      d="M5.27 14.29c-.25-.72-.38-1.49-.38-2.29s.14-1.57.38-2.29V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.98-3.09z"
-    />
-    <path
-      fill="#EA4335"
-      d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.98 3.09c.95-2.85 3.6-4.96 6.73-4.96z"
-    />
-  </svg>
-);
-
 export const ProfileView: React.FC = () => {
   const {
     history,
@@ -51,11 +35,21 @@ export const ProfileView: React.FC = () => {
     likedVideos,
     customPlaylists,
     googlePlaylists,
+    linkedChannel,
+    linkedChannelPlaylists,
+    linkingChannel,
+    connectYouTubeHandle,
+    refreshLinkedChannel,
+    disconnectYouTubeHandle,
+    cloudAccount,
+    cloudSyncing,
+    loginCloudAccount,
+    logoutCloudAccount,
+    syncCloudNow,
     subscriptions,
     googleUser,
     isGoogleTokenValid,
     syncingGoogle,
-    lastSyncedAt,
     effectiveGoogleClientId,
     signInWithGoogle,
     signOutGoogle,
@@ -73,18 +67,42 @@ export const ProfileView: React.FC = () => {
 
   const [editingName, setEditingName] = useState(false);
   const [nameDraft, setNameDraft] = useState(settings.displayName);
-  const [showClientSetup, setShowClientSetup] = useState(false);
-  const [clientIdDraft, setClientIdDraft] = useState(settings.googleClientId || effectiveGoogleClientId);
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
 
+  // Instant Email + Password Cloud Sign-In (Zero Google Cloud Console!)
+  const [showCloudLogin, setShowCloudLogin] = useState(false);
+  const [emailInput, setEmailInput] = useState('');
+  const [passwordInput, setPasswordInput] = useState('');
+
+  // Instant YouTube @handle / Channel Link (Zero Google Cloud Console!)
+  const [showHandleForm, setShowHandleForm] = useState(false);
+  const [handleInput, setHandleInput] = useState(linkedChannel?.handle || '');
+
+  // Optional Advanced Google OAuth (for Private YouTube playlists)
+  const [showAdvancedOAuth, setShowAdvancedOAuth] = useState(false);
+  const [clientIdDraft, setClientIdDraft] = useState(settings.googleClientId || effectiveGoogleClientId);
+
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
   const redirectUri = getOAuthRedirectUri();
 
-  const handleGoogleLoginClick = () => {
-    if (!effectiveGoogleClientId) {
-      setShowClientSetup(true);
-      return;
+  const avatarSrc = googleUser?.picture || linkedChannel?.avatar || '';
+  const displayName = googleUser?.name || cloudAccount?.displayName || linkedChannel?.name || settings.displayName;
+  const totalPlaylists = customPlaylists.length + linkedChannelPlaylists.length + googlePlaylists.length;
+
+  const handleCloudSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const ok = await loginCloudAccount(emailInput, passwordInput);
+    if (ok) {
+      setShowCloudLogin(false);
+      setPasswordInput('');
     }
-    signInWithGoogle();
+  };
+
+  const handleLinkChannelSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const ok = await connectYouTubeHandle(handleInput);
+    if (ok) {
+      setShowHandleForm(false);
+    }
   };
 
   const handleSaveClientAndLogin = (e: React.FormEvent) => {
@@ -95,7 +113,6 @@ export const ProfileView: React.FC = () => {
       return;
     }
     updateSettings({ googleClientId: trimmed });
-    setShowClientSetup(false);
     signInWithGoogle(trimmed);
   };
 
@@ -136,14 +153,14 @@ export const ProfileView: React.FC = () => {
 
   return (
     <div className="space-y-6 pb-8 pt-2 max-w-3xl mx-auto">
-      {/* User Profile & Google YouTube Account Card */}
+      {/* Main Profile & Cloud Sync Card */}
       <div className="rounded-3xl bg-gradient-to-br from-[#171c2d] via-[#12141e] to-[#0e1017] border border-white/[0.08] p-5 space-y-4">
         <div className="flex items-center gap-4">
           <div className="relative shrink-0">
-            {googleUser?.picture ? (
+            {avatarSrc ? (
               <img
-                src={googleUser.picture}
-                alt={googleUser.name}
+                src={avatarSrc}
+                alt={displayName}
                 className="w-16 h-16 rounded-full object-cover ring-2 ring-[#1d9bf0]/70"
               />
             ) : (
@@ -151,12 +168,8 @@ export const ProfileView: React.FC = () => {
                 <User className="w-8 h-8" />
               </div>
             )}
-            {googleUser && (
-              <span
-                className={`absolute bottom-0 right-0 w-4 h-4 rounded-full ring-2 ring-[#12141e] flex items-center justify-center ${
-                  isGoogleTokenValid ? 'bg-emerald-500' : 'bg-amber-400'
-                }`}
-              />
+            {(cloudAccount || linkedChannel || googleUser) && (
+              <span className="absolute bottom-0 right-0 w-4 h-4 rounded-full bg-emerald-500 ring-2 ring-[#12141e]" />
             )}
           </div>
 
@@ -175,7 +188,7 @@ export const ProfileView: React.FC = () => {
                   autoFocus
                   value={nameDraft}
                   onChange={(e) => setNameDraft(e.target.value)}
-                  className="h-9 px-3 rounded-xl bg-white/10 border border-[#1d9bf0] text-sm text-white focus:outline-none w-48"
+                  className="h-9 px-3 rounded-xl bg-white/10 border border-[#1d9bf0] text-sm text-white focus:outline-none w-44"
                 />
                 <button
                   type="submit"
@@ -186,13 +199,11 @@ export const ProfileView: React.FC = () => {
               </form>
             ) : (
               <div className="flex items-center gap-2">
-                <h1 className="text-lg font-bold text-white truncate">
-                  {googleUser?.name || settings.displayName}
-                </h1>
+                <h1 className="text-lg font-bold text-white truncate">{displayName}</h1>
                 {!googleUser && (
                   <button
                     onClick={() => {
-                      setNameDraft(settings.displayName);
+                      setNameDraft(displayName);
                       setEditingName(true);
                     }}
                     className="text-xs text-[#38a8ff] hover:underline cursor-pointer shrink-0"
@@ -203,49 +214,41 @@ export const ProfileView: React.FC = () => {
               </div>
             )}
 
-            {googleUser ? (
+            {cloudAccount ? (
               <div className="space-y-0.5 mt-0.5">
-                <p className="text-xs text-[#9ba0ae] truncate">{googleUser.email}</p>
+                <p className="text-xs text-[#9ba0ae] truncate">{cloudAccount.email}</p>
                 <p className="text-[11.5px] text-emerald-400 flex items-center gap-1">
                   <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
                   <span>
-                    Đã kết nối YouTube ({googlePlaylists.length} playlist
-                    {lastSyncedAt ? ` • Đồng bộ lúc ${formatSyncTime(lastSyncedAt)}` : ''})
+                    Tự động đồng bộ đám mây
+                    {cloudAccount.lastSyncedAt
+                      ? ` • Lúc ${formatSyncTime(cloudAccount.lastSyncedAt)}`
+                      : ''}
                   </span>
                 </p>
               </div>
             ) : (
               <p className="text-xs text-[#8e929f] mt-1">
-                Đăng nhập Google để đồng bộ Playlist, Video đã thích & Kênh đăng ký YouTube
+                Đăng nhập nhanh bằng Email để đồng bộ Playlist trên mọi thiết bị — không cần cấu hình Google Cloud
               </p>
             )}
           </div>
         </div>
 
-        {/* Google Auth Action Bar */}
-        {googleUser ? (
-          <div className="flex flex-wrap items-center gap-2 pt-1 border-t border-white/[0.07]">
-            {isGoogleTokenValid ? (
-              <button
-                disabled={syncingGoogle}
-                onClick={() => syncYouTubeAccount()}
-                className="flex items-center gap-1.5 px-4 py-2 rounded-full pill-active-blue text-xs font-semibold text-white disabled:opacity-60 cursor-pointer active:scale-95 transition"
-              >
-                <RefreshCw className={`w-3.5 h-3.5 ${syncingGoogle ? 'animate-spin' : ''}`} />
-                <span>{syncingGoogle ? 'Đang đồng bộ...' : 'Đồng bộ YouTube ngay'}</span>
-              </button>
-            ) : (
-              <button
-                onClick={handleGoogleLoginClick}
-                className="flex items-center gap-2 px-4 py-2 rounded-full bg-white text-[#11131b] text-xs font-bold hover:bg-white/90 cursor-pointer active:scale-95 transition"
-              >
-                <GoogleGIcon className="w-4 h-4" />
-                <span>Làm mới phiên Google</span>
-              </button>
-            )}
+        {/* Cloud Account Actions (Zero Setup!) */}
+        {cloudAccount ? (
+          <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-white/[0.07]">
+            <button
+              disabled={cloudSyncing}
+              onClick={syncCloudNow}
+              className="flex items-center gap-1.5 px-4 py-2 rounded-full pill-active-blue text-xs font-semibold text-white disabled:opacity-60 cursor-pointer active:scale-95 transition"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${cloudSyncing ? 'animate-spin' : ''}`} />
+              <span>{cloudSyncing ? 'Đang đồng bộ...' : 'Đồng bộ ngay'}</span>
+            </button>
 
             <button
-              onClick={signOutGoogle}
+              onClick={logoutCloudAccount}
               className="flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-white/[0.07] hover:bg-[#ee272b]/20 text-xs font-semibold text-[#c7cbd6] hover:text-[#ff7c80] cursor-pointer transition"
             >
               <LogOut className="w-3.5 h-3.5" />
@@ -253,93 +256,140 @@ export const ProfileView: React.FC = () => {
             </button>
           </div>
         ) : (
-          <div className="pt-1 border-t border-white/[0.07] space-y-3">
-            <div className="flex flex-wrap items-center gap-2">
+          <div className="pt-2 border-t border-white/[0.07] space-y-3">
+            {!showCloudLogin ? (
               <button
-                onClick={handleGoogleLoginClick}
-                className="flex items-center gap-2.5 px-4 py-2.5 rounded-full bg-white hover:bg-white/95 text-[#11131b] text-[13.5px] font-bold shadow-lg shadow-black/25 active:scale-95 transition cursor-pointer"
+                onClick={() => setShowCloudLogin(true)}
+                className="flex items-center gap-2 px-4 py-2.5 rounded-full pill-active-blue text-[13.5px] font-semibold text-white shadow-lg shadow-[#1d9bf0]/25 active:scale-95 transition cursor-pointer"
               >
-                <GoogleGIcon className="w-4 h-4" />
-                <span>Đăng nhập bằng Google YouTube</span>
+                <Cloud className="w-4 h-4" />
+                <span>Đăng nhập / Đồng bộ bằng Email</span>
               </button>
-
-              <button
-                onClick={() => {
-                  setClientIdDraft(settings.googleClientId || effectiveGoogleClientId);
-                  setShowClientSetup((s) => !s);
-                }}
-                className="flex items-center gap-1.5 px-3 py-2 rounded-full bg-white/[0.07] hover:bg-white/[0.12] text-xs font-medium text-[#c7cbd6] cursor-pointer"
-              >
-                <KeyRound className="w-3.5 h-3.5 text-[#38a8ff]" />
-                <span>{effectiveGoogleClientId ? 'Đổi Client ID' : 'Cấu hình OAuth'}</span>
-              </button>
-            </div>
-
-            {showClientSetup && (
+            ) : (
               <form
-                onSubmit={handleSaveClientAndLogin}
-                className="p-3.5 rounded-2xl bg-black/35 border border-[#1d9bf0]/35 space-y-3"
+                onSubmit={handleCloudSubmit}
+                className="p-3.5 rounded-2xl bg-black/35 border border-[#1d9bf0]/35 space-y-2.5"
               >
-                <div className="space-y-1">
-                  <p className="text-xs font-bold text-white">
-                    Cấu hình Google OAuth Client ID (1 lần duy nhất)
-                  </p>
-                  <p className="text-[11.5px] text-[#9ba0ae] leading-relaxed">
-                    1. Vào{' '}
-                    <a
-                      href="https://console.cloud.google.com/apis/credentials"
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="text-[#38a8ff] underline"
-                    >
-                      Google Cloud Console
-                    </a>{' '}
-                    → bật <strong>YouTube Data API v3</strong>.<br />
-                    2. Tạo <strong>OAuth client ID</strong> (Web application) và thêm URI bên dưới vào{' '}
-                    <strong>Authorized redirect URIs</strong> & <strong>Authorized JavaScript origins</strong>:
-                  </p>
+                <p className="text-xs font-bold text-white">
+                  Đăng nhập hoặc tạo tài khoản đồng bộ ngay (tự động nhận diện email)
+                </p>
+                <div className="relative">
+                  <Mail className="w-4 h-4 text-[#7c8190] absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="email"
+                    required
+                    autoFocus
+                    value={emailInput}
+                    onChange={(e) => setEmailInput(e.target.value)}
+                    placeholder="Email của bạn (VD: tenban@gmail.com)"
+                    className="w-full h-10 pl-9 pr-3 rounded-xl bg-white/[0.07] border border-white/15 text-sm text-white placeholder-[#7c8190] focus:outline-none focus:border-[#1d9bf0]"
+                  />
                 </div>
-
-                <div className="flex items-center gap-2 px-3 py-2 rounded-xl bg-white/[0.05] border border-white/10">
-                  <code className="flex-1 text-[11.5px] text-[#38a8ff] truncate">{redirectUri}</code>
+                <div className="relative">
+                  <Lock className="w-4 h-4 text-[#7c8190] absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="password"
+                    required
+                    minLength={4}
+                    value={passwordInput}
+                    onChange={(e) => setPasswordInput(e.target.value)}
+                    placeholder="Mật khẩu đồng bộ (tối thiểu 4 ký tự)"
+                    className="w-full h-10 pl-9 pr-3 rounded-xl bg-white/[0.07] border border-white/15 text-sm text-white placeholder-[#7c8190] focus:outline-none focus:border-[#1d9bf0]"
+                  />
+                </div>
+                <div className="flex justify-end gap-2 pt-1">
                   <button
                     type="button"
-                    onClick={handleCopyRedirectUri}
-                    className="shrink-0 flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-[11px] font-semibold text-white cursor-pointer"
+                    onClick={() => setShowCloudLogin(false)}
+                    className="px-3.5 py-2 rounded-xl bg-white/[0.07] text-xs font-semibold text-[#c7cbd6] cursor-pointer"
                   >
-                    <Copy className="w-3 h-3" />
-                    Chép
+                    Hủy
                   </button>
-                </div>
-
-                <div className="space-y-2">
-                  <input
-                    type="text"
-                    value={clientIdDraft}
-                    onChange={(e) => setClientIdDraft(e.target.value)}
-                    placeholder="Dán Client ID (xxxx.apps.googleusercontent.com)"
-                    className="w-full h-10 px-3 rounded-xl bg-white/[0.07] border border-white/15 text-xs text-white placeholder-[#7c8190] focus:outline-none focus:border-[#1d9bf0]"
-                  />
-                  <div className="flex justify-end gap-2">
-                    <button
-                      type="button"
-                      onClick={() => setShowClientSetup(false)}
-                      className="px-3.5 py-2 rounded-xl bg-white/[0.07] text-xs font-semibold text-[#c7cbd6] cursor-pointer"
-                    >
-                      Đóng
-                    </button>
-                    <button
-                      type="submit"
-                      className="flex items-center gap-1.5 px-4 py-2 rounded-xl pill-active-blue text-xs font-semibold text-white cursor-pointer"
-                    >
-                      <GoogleGIcon className="w-3.5 h-3.5 bg-white rounded-full p-0.5" />
-                      <span>Lưu & Đăng nhập</span>
-                    </button>
-                  </div>
+                  <button
+                    type="submit"
+                    disabled={cloudSyncing}
+                    className="px-4 py-2 rounded-xl pill-active-blue text-xs font-semibold text-white disabled:opacity-60 cursor-pointer"
+                  >
+                    {cloudSyncing ? 'Đang xử lý...' : 'Đăng nhập & Đồng bộ'}
+                  </button>
                 </div>
               </form>
             )}
           </div>
+        )}
+      </div>
+
+      {/* Zero-Setup YouTube Channel Handle Sync Card */}
+      <div className="rounded-3xl bg-white/[0.035] border border-white/[0.08] p-4 space-y-3">
+        <div className="flex items-start justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-10 h-10 rounded-2xl bg-[#ee272b]/20 border border-[#ee272b]/35 flex items-center justify-center shrink-0">
+              <PlayCircle className="w-5 h-5 text-[#ff4d52]" />
+            </div>
+            <div className="min-w-0">
+              <h2 className="text-sm font-bold text-white">
+                {linkedChannel
+                  ? `Kênh YouTube: ${linkedChannel.name}`
+                  : 'Lấy Playlist từ kênh YouTube của bạn'}
+              </h2>
+              <p className="text-xs text-[#8e929f] mt-0.5">
+                {linkedChannel
+                  ? `${linkedChannel.handle} • ${linkedChannelPlaylists.length} playlist công khai`
+                  : 'Chỉ cần nhập @handle hoặc dán link kênh — không cần Google Cloud'}
+              </p>
+            </div>
+          </div>
+
+          {linkedChannel ? (
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                disabled={linkingChannel}
+                onClick={refreshLinkedChannel}
+                className="w-8 h-8 rounded-full bg-white/[0.08] hover:bg-white/[0.15] flex items-center justify-center text-[#38a8ff] cursor-pointer"
+                title="Cập nhật lại Playlist từ kênh"
+              >
+                <RefreshCw className={`w-4 h-4 ${linkingChannel ? 'animate-spin' : ''}`} />
+              </button>
+              <button
+                onClick={disconnectYouTubeHandle}
+                className="w-8 h-8 rounded-full bg-white/[0.08] hover:bg-[#ee272b]/20 flex items-center justify-center text-[#9ba0ae] hover:text-[#ff6b70] cursor-pointer"
+                title="Hủy liên kết"
+              >
+                <LogOut className="w-4 h-4" />
+              </button>
+            </div>
+          ) : (
+            <button
+              onClick={() => setShowHandleForm((s) => !s)}
+              className="shrink-0 px-3.5 py-2 rounded-full bg-white/[0.09] hover:bg-white/[0.16] text-xs font-semibold text-white cursor-pointer"
+            >
+              Liên kết
+            </button>
+          )}
+        </div>
+
+        {(showHandleForm || (!linkedChannel && false)) && (
+          <form onSubmit={handleLinkChannelSubmit} className="flex flex-col sm:flex-row gap-2 pt-1">
+            <div className="relative flex-1">
+              <AtSign className="w-4 h-4 text-[#7c8190] absolute left-3 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                autoFocus
+                required
+                value={handleInput}
+                onChange={(e) => setHandleInput(e.target.value)}
+                placeholder="VD: @ngocliem0909 hoặc https://youtube.com/@..."
+                className="w-full h-10 pl-9 pr-3 rounded-xl bg-white/[0.07] border border-white/15 text-sm text-white placeholder-[#7c8190] focus:outline-none focus:border-[#1d9bf0]"
+              />
+            </div>
+            <button
+              type="submit"
+              disabled={linkingChannel}
+              className="px-4 h-10 rounded-xl pill-active-blue text-xs font-semibold text-white disabled:opacity-60 cursor-pointer shrink-0"
+            >
+              {linkingChannel ? 'Đang tải...' : 'Đồng bộ Playlist'}
+            </button>
+          </form>
         )}
       </div>
 
@@ -406,7 +456,7 @@ export const ProfileView: React.FC = () => {
         >
           <span className="flex items-center gap-3 text-sm font-medium text-white">
             <ListMusic className="w-4 h-4 text-[#1d9bf0]" />
-            Quản lý Playlist ({customPlaylists.length + googlePlaylists.length})
+            Quản lý Playlist ({totalPlaylists})
           </span>
           <ChevronRight className="w-4 h-4 text-[#6e7382]" />
         </button>
@@ -499,6 +549,91 @@ export const ProfileView: React.FC = () => {
                 </button>
               ))}
             </div>
+          </div>
+
+          {/* Optional Advanced Google OAuth (for Private YouTube Playlists) */}
+          <div className="px-4 py-3.5 space-y-3">
+            <button
+              onClick={() => setShowAdvancedOAuth((s) => !s)}
+              className="w-full flex items-center justify-between text-left cursor-pointer"
+            >
+              <div className="flex items-center gap-3">
+                <KeyRound className="w-4 h-4 text-[#8e929f]" />
+                <div>
+                  <p className="text-sm font-medium text-white">
+                    Google OAuth nâng cao (Playlist Riêng tư)
+                  </p>
+                  <p className="text-xs text-[#8e929f]">
+                    {googleUser
+                      ? `Đã kết nối: ${googleUser.email}`
+                      : 'Tùy chọn — chỉ cần nếu muốn đọc Playlist đặt ở chế độ Riêng tư'}
+                  </p>
+                </div>
+              </div>
+              <ChevronDown
+                className={`w-4 h-4 text-[#6e7382] transition-transform ${
+                  showAdvancedOAuth ? 'rotate-180' : ''
+                }`}
+              />
+            </button>
+
+            {showAdvancedOAuth && (
+              <div className="p-3 rounded-2xl bg-black/30 border border-white/[0.08] space-y-2.5">
+                {googleUser ? (
+                  <div className="flex flex-wrap items-center gap-2">
+                    {isGoogleTokenValid ? (
+                      <button
+                        disabled={syncingGoogle}
+                        onClick={() => syncYouTubeAccount()}
+                        className="px-3.5 py-1.5 rounded-full pill-active-blue text-xs font-semibold text-white cursor-pointer"
+                      >
+                        {syncingGoogle ? 'Đang đồng bộ...' : 'Đồng bộ Google YouTube'}
+                      </button>
+                    ) : (
+                      <button
+                        onClick={() => signInWithGoogle()}
+                        className="px-3.5 py-1.5 rounded-full bg-white text-[#11131b] text-xs font-bold cursor-pointer"
+                      >
+                        Làm mới phiên Google
+                      </button>
+                    )}
+                    <button
+                      onClick={signOutGoogle}
+                      className="px-3.5 py-1.5 rounded-full bg-white/10 text-xs font-semibold text-[#ff7c80] cursor-pointer"
+                    >
+                      Ngắt kết nối Google
+                    </button>
+                  </div>
+                ) : (
+                  <form onSubmit={handleSaveClientAndLogin} className="space-y-2">
+                    <div className="flex items-center gap-2 px-2.5 py-1.5 rounded-lg bg-white/[0.05] border border-white/10">
+                      <code className="flex-1 text-[11px] text-[#38a8ff] truncate">{redirectUri}</code>
+                      <button
+                        type="button"
+                        onClick={handleCopyRedirectUri}
+                        className="shrink-0 flex items-center gap-1 px-2 py-0.5 rounded bg-white/10 text-[11px] text-white cursor-pointer"
+                      >
+                        <Copy className="w-3 h-3" />
+                        Chép URI
+                      </button>
+                    </div>
+                    <input
+                      type="text"
+                      value={clientIdDraft}
+                      onChange={(e) => setClientIdDraft(e.target.value)}
+                      placeholder="Google OAuth Client ID (xxxx.apps.googleusercontent.com)"
+                      className="w-full h-9 px-3 rounded-xl bg-white/[0.07] border border-white/15 text-xs text-white placeholder-[#7c8190] focus:outline-none focus:border-[#1d9bf0]"
+                    />
+                    <button
+                      type="submit"
+                      className="px-4 py-1.5 rounded-xl pill-active-blue text-xs font-semibold text-white cursor-pointer"
+                    >
+                      Lưu & Đăng nhập Google
+                    </button>
+                  </form>
+                )}
+              </div>
+            )}
           </div>
 
           {/* Backup / Restore */}

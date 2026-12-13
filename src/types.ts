@@ -38,6 +38,21 @@ export interface GoogleUserProfile {
   picture: string;
 }
 
+export interface CloudAccount {
+  email: string;
+  displayName: string;
+  token: string;
+  lastSyncedAt: number | null;
+}
+
+export interface LinkedYouTubeChannel {
+  id: string;
+  name: string;
+  handle: string;
+  avatar: string;
+  subscribersText: string;
+}
+
 export interface PlaylistDetail extends PlaylistItem {
   videos: VideoItem[];
 }

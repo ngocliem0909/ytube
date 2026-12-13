@@ -44,7 +44,12 @@ export const Header: React.FC = () => {
     setNotificationsOpen,
     unreadCount,
     googleUser,
+    linkedChannel,
+    cloudAccount,
   } = useApp();
+
+  const headerAvatar = googleUser?.picture || linkedChannel?.avatar || '';
+  const headerName = googleUser?.name || cloudAccount?.displayName || linkedChannel?.name || '';
 
   const goHome = () => {
     setActiveTab('home');
@@ -89,15 +94,19 @@ export const Header: React.FC = () => {
             <Search className="w-[19px] h-[19px]" strokeWidth={2.1} />
           </button>
 
-          {/* Signed-in Google Avatar quick button */}
-          {googleUser?.picture && (
+          {/* Signed-in Avatar quick button */}
+          {(headerAvatar || cloudAccount) && (
             <button
               onClick={() => setActiveTab('profile')}
-              className="w-9 h-9 rounded-full overflow-hidden ring-2 ring-[#1d9bf0]/70 hover:ring-[#38a8ff] active:scale-95 transition cursor-pointer"
-              aria-label={`Tài khoản ${googleUser.name}`}
-              title={googleUser.name}
+              className="w-9 h-9 rounded-full overflow-hidden ring-2 ring-[#1d9bf0]/70 hover:ring-[#38a8ff] active:scale-95 transition cursor-pointer bg-[#1d9bf0]/25 flex items-center justify-center text-xs font-bold text-white"
+              aria-label={`Tài khoản ${headerName}`}
+              title={headerName}
             >
-              <img src={googleUser.picture} alt={googleUser.name} className="w-full h-full object-cover" />
+              {headerAvatar ? (
+                <img src={headerAvatar} alt={headerName} className="w-full h-full object-cover" />
+              ) : (
+                <span>{(headerName || 'U').slice(0, 1).toUpperCase()}</span>
+              )}
             </button>
           )}
         </div>
