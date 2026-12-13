@@ -60,9 +60,9 @@ export const Header: React.FC = () => {
 
   return (
     <>
-      {/* Solid status-bar background shield so scrolling content stays cleanly behind Dynamic Island without blurring Header icons */}
+      {/* Solid status-bar + 12px top edge shield so iOS 26 WebKit suppresses its progressive top blur scrim */}
       <div
-        className="lg:hidden fixed top-0 inset-x-0 h-[env(safe-area-inset-top,0px)] bg-[#0b0c10] z-40 pointer-events-none"
+        className="lg:hidden fixed top-0 inset-x-0 ios-top-shield z-40 pointer-events-none"
         aria-hidden="true"
       />
       <header className="relative lg:sticky lg:top-0 z-30 bg-[#0b0c10] border-b border-white/[0.06] safe-top-header">

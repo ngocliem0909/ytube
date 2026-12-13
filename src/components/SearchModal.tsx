@@ -124,7 +124,7 @@ export const SearchModal: React.FC = () => {
   return (
     <div className="fixed inset-0 w-full max-w-[100vw] overflow-x-hidden z-50 bg-[#0b0c10] flex flex-col">
       {/* Top Search Input Bar */}
-      <div className="sticky top-0 z-20 bg-[#0b0c10]/95 backdrop-blur-xl border-b border-white/[0.06] px-3 pb-2.5 pt-[calc(0.625rem+env(safe-area-inset-top))]">
+      <div className="sticky top-0 z-20 bg-[#0b0c10] border-b border-white/[0.06] px-3 pb-2.5 pt-[calc(env(safe-area-inset-top,0px)+14px)]">
         <div className="max-w-4xl mx-auto flex items-center gap-2">
           <button
             onClick={() => setSearchOpen(false)}

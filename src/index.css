@@ -4,6 +4,15 @@
   :root {
     color-scheme: dark;
     font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, sans-serif;
+    --ios-top-edge: 0px;
+  }
+
+  @media (display-mode: standalone) and (max-width: 1023px) {
+    :root {
+      /* Minimum 12px solid fixed strip below safe-area-inset-top forces iOS 26 WebKit
+         to register an opaque top bar and disable the progressive status-bar blur scrim */
+      --ios-top-edge: 12px;
+    }
   }
 
   html,
@@ -24,9 +33,13 @@
     overflow-x: clip;
   }
 
-  /* Extra breathing room below iOS Dynamic Island / status-bar edge blur in Standalone Web App */
+  /* Solid fixed top edge shield + matching Header clearance for iOS 26 Standalone PWA */
+  .ios-top-shield {
+    height: calc(env(safe-area-inset-top, 0px) + var(--ios-top-edge));
+    background-color: #0b0c10;
+  }
   .safe-top-header {
-    padding-top: env(safe-area-inset-top, 0px);
+    padding-top: calc(env(safe-area-inset-top, 0px) + var(--ios-top-edge));
   }
   @media (display-mode: standalone) and (max-width: 1023px) {
     .safe-top-header {
