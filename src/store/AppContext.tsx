@@ -1,0 +1,729 @@
+import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import type {
+  CategorySlug,
+  CustomPlaylist,
+  MainTab,
+  NotificationItem,
+  PlaylistItem,
+  SubscribedChannel,
+  UserSettings,
+  VideoItem,
+  WatchHistoryEntry,
+} from '../types';
+
+const STORAGE_KEYS = {
+  history: 'ytube_history_v1',
+  watchLater: 'ytube_watch_later_v1',
+  liked: 'ytube_liked_v1',
+  playlists: 'ytube_custom_playlists_v1',
+  savedPlaylists: 'ytube_saved_playlists_v1',
+  subscriptions: 'ytube_subscriptions_v1',
+  searchHistory: 'ytube_search_history_v1',
+  settings: 'ytube_settings_v1',
+  seeded: 'ytube_seeded_v1',
+  notifRead: 'ytube_notif_read_v1',
+};
+
+function readStorage<T>(key: string, fallback: T): T {
+  try {
+    const raw = localStorage.getItem(key);
+    if (!raw) return fallback;
+    return JSON.parse(raw) as T;
+  } catch {
+    return fallback;
+  }
+}
+
+function writeStorage<T>(key: string, value: T): void {
+  try {
+    localStorage.setItem(key, JSON.stringify(value));
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+const DEFAULT_SETTINGS: UserSettings = {
+  displayName: 'Người dùng YTube',
+  region: 'VN',
+  autoplay: true,
+  defaultSpeed: 1,
+  youtubeApiKey: '',
+};
+
+const DEFAULT_SUBSCRIPTIONS: SubscribedChannel[] = [
+  {
+    id: 'UC9aY0LS2SI9E9q-dc_b7IfA',
+    name: 'Allan Ariza',
+    avatar:
+      'https://yt3.ggpht.com/H2dLbFoZxEV-dpIShcnTEEad7qV-D6GfaMOg-m4GA4tyMbEcs0YkskOrKCu8asPx5dCrs-99UQ=s88-c-k-c0x00ffffff-no-rj',
+    subscribersText: '176 N người đăng ký',
+    subscribedAt: Date.now() - 86400000 * 5,
+  },
+  {
+    id: 'UCF2k036q1g20e9f-m_rF3yQ',
+    name: 'Vie Channel',
+    avatar: '',
+    subscribersText: '11 Tr người đăng ký',
+    subscribedAt: Date.now() - 86400000 * 3,
+  },
+];
+
+export type SubRoute =
+  | null
+  | { type: 'channel'; channelId: string; channelName?: string; channelAvatar?: string }
+  | { type: 'playlist'; playlistId: string; isCustom?: boolean; title?: string }
+  | { type: 'seeAll'; section: 'history' | 'recommended' | 'playlists' | 'watchLater' | 'liked' };
+
+interface AppContextValue {
+  // Navigation
+  activeTab: MainTab;
+  setActiveTab: (tab: MainTab) => void;
+  activeCategory: CategorySlug;
+  setActiveCategory: (cat: CategorySlug) => void;
+  subRoute: SubRoute;
+  setSubRoute: (route: SubRoute) => void;
+  openChannel: (channelId: string, channelName?: string, channelAvatar?: string) => void;
+  openPlaylist: (playlistId: string, isCustom?: boolean, title?: string) => void;
+
+  // Player & Queue
+  activeVideo: VideoItem | null;
+  playerMinimized: boolean;
+  setPlayerMinimized: (min: boolean) => void;
+  queue: VideoItem[];
+  queueIndex: number;
+  shuffle: boolean;
+  setShuffle: (v: boolean) => void;
+  repeatMode: 'off' | 'all' | 'one';
+  cycleRepeatMode: () => void;
+  playVideo: (video: VideoItem, newQueue?: VideoItem[], startIndex?: number) => void;
+  addToQueue: (video: VideoItem) => void;
+  playNext: () => void;
+  playPrev: () => void;
+  closePlayer: () => void;
+
+  // Watch History
+  history: WatchHistoryEntry[];
+  recordWatchProgress: (video: VideoItem, progressSeconds: number, durationSeconds: number) => void;
+  removeFromHistory: (videoId: string) => void;
+  clearHistory: () => void;
+  seedInitialData: (seedVideos: VideoItem[], recommended: VideoItem[]) => void;
+
+  // Watch Later & Likes
+  watchLater: VideoItem[];
+  isWatchLater: (videoId: string) => boolean;
+  toggleWatchLater: (video: VideoItem) => void;
+  likedVideos: VideoItem[];
+  isLiked: (videoId: string) => boolean;
+  toggleLike: (video: VideoItem) => void;
+
+  // Playlists
+  customPlaylists: CustomPlaylist[];
+  createPlaylist: (name: string, description?: string, initialVideo?: VideoItem) => CustomPlaylist;
+  deletePlaylist: (playlistId: string) => void;
+  renamePlaylist: (playlistId: string, name: string, description?: string) => void;
+  toggleVideoInPlaylist: (playlistId: string, video: VideoItem) => void;
+  savedPlaylists: PlaylistItem[];
+  isSavedPlaylist: (playlistId: string) => boolean;
+  toggleSavePlaylist: (playlist: PlaylistItem) => void;
+
+  // Subscriptions
+  subscriptions: SubscribedChannel[];
+  isSubscribed: (channelId: string) => boolean;
+  toggleSubscribe: (channel: { id: string; name: string; avatar?: string; subscribersText?: string }) => void;
+
+  // Search
+  searchOpen: boolean;
+  setSearchOpen: (open: boolean) => void;
+  searchHistory: string[];
+  addSearchHistory: (query: string) => void;
+  removeSearchHistory: (query: string) => void;
+  clearSearchHistory: () => void;
+
+  // Notifications
+  notificationsOpen: boolean;
+  setNotificationsOpen: (open: boolean) => void;
+  notifications: NotificationItem[];
+  unreadCount: number;
+  markAllNotificationsRead: () => void;
+
+  // Modals & Toast
+  menuVideo: VideoItem | null;
+  setMenuVideo: (video: VideoItem | null) => void;
+  saveModalVideo: VideoItem | null;
+  setSaveModalVideo: (video: VideoItem | null) => void;
+  toastMessage: string | null;
+  showToast: (msg: string) => void;
+
+  // Settings & Data management
+  settings: UserSettings;
+  updateSettings: (partial: Partial<UserSettings>) => void;
+  exportUserData: () => string;
+  importUserData: (jsonStr: string) => boolean;
+}
+
+const AppContext = createContext<AppContextValue | null>(null);
+
+export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const [activeTab, setActiveTabState] = useState<MainTab>('home');
+  const [activeCategory, setActiveCategory] = useState<CategorySlug>('home');
+  const [subRoute, setSubRoute] = useState<SubRoute>(null);
+
+  const [activeVideo, setActiveVideo] = useState<VideoItem | null>(null);
+  const [playerMinimized, setPlayerMinimized] = useState(false);
+  const [queue, setQueue] = useState<VideoItem[]>([]);
+  const [queueIndex, setQueueIndex] = useState(0);
+  const [shuffle, setShuffle] = useState(false);
+  const [repeatMode, setRepeatMode] = useState<'off' | 'all' | 'one'>('off');
+
+  const [history, setHistory] = useState<WatchHistoryEntry[]>(() =>
+    readStorage<WatchHistoryEntry[]>(STORAGE_KEYS.history, [])
+  );
+  const [watchLater, setWatchLater] = useState<VideoItem[]>(() =>
+    readStorage<VideoItem[]>(STORAGE_KEYS.watchLater, [])
+  );
+  const [likedVideos, setLikedVideos] = useState<VideoItem[]>(() =>
+    readStorage<VideoItem[]>(STORAGE_KEYS.liked, [])
+  );
+  const [customPlaylists, setCustomPlaylists] = useState<CustomPlaylist[]>(() =>
+    readStorage<CustomPlaylist[]>(STORAGE_KEYS.playlists, [
+      {
+        id: 'custom_chill',
+        name: 'Nhạc Deep Focus & Chill',
+        description: 'Tuyển tập nhạc tập trung làm việc và thư giãn',
+        createdAt: Date.now() - 86400000 * 2,
+        videos: [],
+      },
+    ])
+  );
+  const [savedPlaylists, setSavedPlaylists] = useState<PlaylistItem[]>(() =>
+    readStorage<PlaylistItem[]>(STORAGE_KEYS.savedPlaylists, [])
+  );
+  const [subscriptions, setSubscriptions] = useState<SubscribedChannel[]>(() =>
+    readStorage<SubscribedChannel[]>(STORAGE_KEYS.subscriptions, DEFAULT_SUBSCRIPTIONS)
+  );
+  const [searchHistory, setSearchHistory] = useState<string[]>(() =>
+    readStorage<string[]>(STORAGE_KEYS.searchHistory, [
+      'Interstellar dark ambient 4K',
+      'Ca sĩ mặt nạ live stage',
+      'Phùng Khánh Linh',
+      'Nhạc chill làm việc',
+    ])
+  );
+  const [settings, setSettings] = useState<UserSettings>(() => ({
+    ...DEFAULT_SETTINGS,
+    ...readStorage<Partial<UserSettings>>(STORAGE_KEYS.settings, {}),
+  }));
+
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [notificationsOpen, setNotificationsOpen] = useState(false);
+  const [notifications, setNotifications] = useState<NotificationItem[]>([]);
+  const [readNotifIds, setReadNotifIds] = useState<string[]>(() =>
+    readStorage<string[]>(STORAGE_KEYS.notifRead, [])
+  );
+
+  const [menuVideo, setMenuVideo] = useState<VideoItem | null>(null);
+  const [saveModalVideo, setSaveModalVideo] = useState<VideoItem | null>(null);
+  const [toastMessage, setToastMessage] = useState<string | null>(null);
+
+  const showToast = useCallback((msg: string) => {
+    setToastMessage(msg);
+  }, []);
+
+  useEffect(() => {
+    if (!toastMessage) return;
+    const t = setTimeout(() => setToastMessage(null), 2600);
+    return () => clearTimeout(t);
+  }, [toastMessage]);
+
+  useEffect(() => writeStorage(STORAGE_KEYS.history, history), [history]);
+  useEffect(() => writeStorage(STORAGE_KEYS.watchLater, watchLater), [watchLater]);
+  useEffect(() => writeStorage(STORAGE_KEYS.liked, likedVideos), [likedVideos]);
+  useEffect(() => writeStorage(STORAGE_KEYS.playlists, customPlaylists), [customPlaylists]);
+  useEffect(() => writeStorage(STORAGE_KEYS.savedPlaylists, savedPlaylists), [savedPlaylists]);
+  useEffect(() => writeStorage(STORAGE_KEYS.subscriptions, subscriptions), [subscriptions]);
+  useEffect(() => writeStorage(STORAGE_KEYS.searchHistory, searchHistory), [searchHistory]);
+  useEffect(() => writeStorage(STORAGE_KEYS.settings, settings), [settings]);
+  useEffect(() => writeStorage(STORAGE_KEYS.notifRead, readNotifIds), [readNotifIds]);
+
+  const setActiveTab = useCallback((tab: MainTab) => {
+    setActiveTabState(tab);
+    setSubRoute(null);
+  }, []);
+
+  const openChannel = useCallback(
+    (channelId: string, channelName?: string, channelAvatar?: string) => {
+      if (!channelId) {
+        showToast('Không có ID kênh cho video này');
+        return;
+      }
+      setPlayerMinimized(true);
+      setSubRoute({ type: 'channel', channelId, channelName, channelAvatar });
+    },
+    [showToast]
+  );
+
+  const openPlaylist = useCallback((playlistId: string, isCustom = false, title?: string) => {
+    setPlayerMinimized(true);
+    setSubRoute({ type: 'playlist', playlistId, isCustom, title });
+  }, []);
+
+  const recordWatchProgress = useCallback(
+    (video: VideoItem, progressSeconds: number, durationSeconds: number) => {
+      setHistory((prev) => {
+        const existing = prev.find((h) => h.video.id === video.id);
+        const dur = durationSeconds || video.durationSeconds || existing?.durationSeconds || 300;
+        const entry: WatchHistoryEntry = {
+          video,
+          watchedAt: Date.now(),
+          progressSeconds: Math.min(progressSeconds, dur),
+          durationSeconds: dur,
+        };
+        return [entry, ...prev.filter((h) => h.video.id !== video.id)].slice(0, 100);
+      });
+    },
+    []
+  );
+
+  const playVideo = useCallback(
+    (video: VideoItem, newQueue?: VideoItem[], startIndex?: number) => {
+      setActiveVideo(video);
+      setPlayerMinimized(false);
+      if (newQueue && newQueue.length > 0) {
+        setQueue(newQueue);
+        const idx =
+          typeof startIndex === 'number'
+            ? startIndex
+            : Math.max(
+                0,
+                newQueue.findIndex((v) => v.id === video.id)
+              );
+        setQueueIndex(idx);
+      } else {
+        setQueue((prev) => {
+          const idx = prev.findIndex((v) => v.id === video.id);
+          if (idx >= 0) {
+            setQueueIndex(idx);
+            return prev;
+          }
+          setQueueIndex(0);
+          return [video, ...prev.slice(0, 29)];
+        });
+      }
+      // Record immediately in watch history (preserve existing progress if any)
+      setHistory((prev) => {
+        const existing = prev.find((h) => h.video.id === video.id);
+        const entry: WatchHistoryEntry = {
+          video,
+          watchedAt: Date.now(),
+          progressSeconds: existing?.progressSeconds || 5,
+          durationSeconds: video.durationSeconds || existing?.durationSeconds || 300,
+        };
+        return [entry, ...prev.filter((h) => h.video.id !== video.id)].slice(0, 100);
+      });
+    },
+    []
+  );
+
+  const addToQueue = useCallback(
+    (video: VideoItem) => {
+      setQueue((prev) => {
+        if (prev.some((v) => v.id === video.id)) return prev;
+        return [...prev, video];
+      });
+      showToast('Đã thêm vào hàng chờ phát');
+    },
+    [showToast]
+  );
+
+  const playNext = useCallback(() => {
+    if (queue.length === 0) return;
+    if (repeatMode === 'one' && activeVideo) {
+      setActiveVideo({ ...activeVideo });
+      return;
+    }
+    let nextIdx = queueIndex + 1;
+    if (shuffle && queue.length > 1) {
+      nextIdx = Math.floor(Math.random() * queue.length);
+      if (nextIdx === queueIndex) nextIdx = (queueIndex + 1) % queue.length;
+    }
+    if (nextIdx >= queue.length) {
+      if (repeatMode === 'all') {
+        nextIdx = 0;
+      } else {
+        return;
+      }
+    }
+    setQueueIndex(nextIdx);
+    const nextVid = queue[nextIdx];
+    if (nextVid) {
+      setActiveVideo(nextVid);
+      recordWatchProgress(nextVid, 5, nextVid.durationSeconds || 300);
+    }
+  }, [queue, queueIndex, shuffle, repeatMode, activeVideo, recordWatchProgress]);
+
+  const playPrev = useCallback(() => {
+    if (queue.length === 0) return;
+    const prevIdx = queueIndex > 0 ? queueIndex - 1 : queue.length - 1;
+    setQueueIndex(prevIdx);
+    const prevVid = queue[prevIdx];
+    if (prevVid) setActiveVideo(prevVid);
+  }, [queue, queueIndex]);
+
+  const closePlayer = useCallback(() => {
+    setActiveVideo(null);
+    setPlayerMinimized(false);
+  }, []);
+
+  const cycleRepeatMode = useCallback(() => {
+    setRepeatMode((prev) => (prev === 'off' ? 'all' : prev === 'all' ? 'one' : 'off'));
+  }, []);
+
+  const removeFromHistory = useCallback(
+    (videoId: string) => {
+      setHistory((prev) => prev.filter((h) => h.video.id !== videoId));
+      showToast('Đã xóa khỏi lịch sử xem');
+    },
+    [showToast]
+  );
+
+  const clearHistory = useCallback(() => {
+    setHistory([]);
+    showToast('Đã xóa toàn bộ lịch sử xem');
+  }, [showToast]);
+
+  const seedInitialData = useCallback(
+    (seedVideos: VideoItem[], recommended: VideoItem[]) => {
+      const alreadySeeded = localStorage.getItem(STORAGE_KEYS.seeded);
+      if (!alreadySeeded && seedVideos.length > 0) {
+        const ratios = [0.26, 0.62, 0.4, 0.78, 0.15];
+        const initialHistory: WatchHistoryEntry[] = seedVideos.map((v, i) => {
+          const dur = v.durationSeconds || 300;
+          return {
+            video: v,
+            watchedAt: Date.now() - i * 3600_000,
+            progressSeconds: Math.round(dur * (ratios[i] || 0.35)),
+            durationSeconds: dur,
+          };
+        });
+        setHistory((prev) => (prev.length === 0 ? initialHistory : prev));
+        setCustomPlaylists((prev) =>
+          prev.map((pl) =>
+            pl.id === 'custom_chill' && pl.videos.length === 0
+              ? { ...pl, videos: seedVideos.slice(0, 3) }
+              : pl
+          )
+        );
+        // Update default subscription avatars if matched from live data
+        const liveChannels = [...seedVideos, ...recommended];
+        setSubscriptions((prev) =>
+          prev.map((sub) => {
+            const match = liveChannels.find(
+              (v) =>
+                (v.channelId && v.channelId === sub.id) ||
+                v.channelName.toLowerCase().includes(sub.name.toLowerCase())
+            );
+            if (!match) return sub;
+            return {
+              ...sub,
+              id: match.channelId || sub.id,
+              avatar: match.channelAvatar || sub.avatar,
+            };
+          })
+        );
+        localStorage.setItem(STORAGE_KEYS.seeded, '1');
+      }
+
+      // Build fresh notifications from recommended videos
+      const notifSource = recommended.slice(0, 6);
+      setNotifications(
+        notifSource.map((v, idx) => ({
+          id: `notif_${v.id}`,
+          title: v.title,
+          channelName: v.channelName,
+          channelAvatar: v.channelAvatar,
+          thumbnail: v.thumbnail,
+          video: v,
+          timeText: v.publishedText || (idx === 0 ? '26 phút trước' : `${idx + 1} giờ trước`),
+          read: readNotifIds.includes(`notif_${v.id}`),
+        }))
+      );
+    },
+    [readNotifIds]
+  );
+
+  const isWatchLater = useCallback(
+    (videoId: string) => watchLater.some((v) => v.id === videoId),
+    [watchLater]
+  );
+
+  const toggleWatchLater = useCallback(
+    (video: VideoItem) => {
+      setWatchLater((prev) => {
+        const exists = prev.some((v) => v.id === video.id);
+        showToast(exists ? 'Đã xóa khỏi Xem sau' : 'Đã lưu vào Xem sau');
+        return exists ? prev.filter((v) => v.id !== video.id) : [video, ...prev];
+      });
+    },
+    [showToast]
+  );
+
+  const isLiked = useCallback(
+    (videoId: string) => likedVideos.some((v) => v.id === videoId),
+    [likedVideos]
+  );
+
+  const toggleLike = useCallback(
+    (video: VideoItem) => {
+      setLikedVideos((prev) => {
+        const exists = prev.some((v) => v.id === video.id);
+        showToast(exists ? 'Đã bỏ thích video' : 'Đã thêm vào Video đã thích');
+        return exists ? prev.filter((v) => v.id !== video.id) : [video, ...prev];
+      });
+    },
+    [showToast]
+  );
+
+  const createPlaylist = useCallback(
+    (name: string, description = '', initialVideo?: VideoItem) => {
+      const pl: CustomPlaylist = {
+        id: `pl_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        name: name.trim(),
+        description: description.trim(),
+        createdAt: Date.now(),
+        videos: initialVideo ? [initialVideo] : [],
+      };
+      setCustomPlaylists((prev) => [pl, ...prev]);
+      showToast(`Đã tạo playlist "${pl.name}"`);
+      return pl;
+    },
+    [showToast]
+  );
+
+  const deletePlaylist = useCallback(
+    (playlistId: string) => {
+      setCustomPlaylists((prev) => prev.filter((p) => p.id !== playlistId));
+      showToast('Đã xóa playlist');
+    },
+    [showToast]
+  );
+
+  const renamePlaylist = useCallback(
+    (playlistId: string, name: string, description = '') => {
+      setCustomPlaylists((prev) =>
+        prev.map((p) => (p.id === playlistId ? { ...p, name: name.trim(), description: description.trim() } : p))
+      );
+      showToast('Đã cập nhật playlist');
+    },
+    [showToast]
+  );
+
+  const toggleVideoInPlaylist = useCallback(
+    (playlistId: string, video: VideoItem) => {
+      setCustomPlaylists((prev) =>
+        prev.map((p) => {
+          if (p.id !== playlistId) return p;
+          const exists = p.videos.some((v) => v.id === video.id);
+          showToast(exists ? `Đã xóa khỏi "${p.name}"` : `Đã thêm vào "${p.name}"`);
+          return {
+            ...p,
+            videos: exists ? p.videos.filter((v) => v.id !== video.id) : [video, ...p.videos],
+          };
+        })
+      );
+    },
+    [showToast]
+  );
+
+  const isSavedPlaylist = useCallback(
+    (playlistId: string) => savedPlaylists.some((p) => p.id === playlistId),
+    [savedPlaylists]
+  );
+
+  const toggleSavePlaylist = useCallback(
+    (playlist: PlaylistItem) => {
+      setSavedPlaylists((prev) => {
+        const exists = prev.some((p) => p.id === playlist.id);
+        showToast(exists ? 'Đã bỏ lưu danh sách phát' : 'Đã lưu vào thư viện Playlist');
+        return exists ? prev.filter((p) => p.id !== playlist.id) : [playlist, ...prev];
+      });
+    },
+    [showToast]
+  );
+
+  const isSubscribed = useCallback(
+    (channelId: string) => subscriptions.some((s) => s.id === channelId),
+    [subscriptions]
+  );
+
+  const toggleSubscribe = useCallback(
+    (channel: { id: string; name: string; avatar?: string; subscribersText?: string }) => {
+      if (!channel.id) {
+        showToast('Không thể đăng ký kênh này');
+        return;
+      }
+      setSubscriptions((prev) => {
+        const exists = prev.some((s) => s.id === channel.id);
+        showToast(exists ? `Đã hủy đăng ký ${channel.name}` : `Đã đăng ký kênh ${channel.name}`);
+        return exists
+          ? prev.filter((s) => s.id !== channel.id)
+          : [
+              {
+                id: channel.id,
+                name: channel.name,
+                avatar: channel.avatar || '',
+                subscribersText: channel.subscribersText,
+                subscribedAt: Date.now(),
+              },
+              ...prev,
+            ];
+      });
+    },
+    [showToast]
+  );
+
+  const addSearchHistory = useCallback((query: string) => {
+    const q = query.trim();
+    if (!q) return;
+    setSearchHistory((prev) => [q, ...prev.filter((item) => item.toLowerCase() !== q.toLowerCase())].slice(0, 15));
+  }, []);
+
+  const removeSearchHistory = useCallback((query: string) => {
+    setSearchHistory((prev) => prev.filter((item) => item !== query));
+  }, []);
+
+  const clearSearchHistory = useCallback(() => {
+    setSearchHistory([]);
+    showToast('Đã xóa lịch sử tìm kiếm');
+  }, [showToast]);
+
+  const markAllNotificationsRead = useCallback(() => {
+    const ids = notifications.map((n) => n.id);
+    setReadNotifIds((prev) => Array.from(new Set([...prev, ...ids])));
+    setNotifications((prev) => prev.map((n) => ({ ...n, read: true })));
+  }, [notifications]);
+
+  const unreadCount = notifications.filter((n) => !n.read).length;
+
+  const updateSettings = useCallback((partial: Partial<UserSettings>) => {
+    setSettings((prev) => ({ ...prev, ...partial }));
+  }, []);
+
+  const exportUserData = useCallback(() => {
+    return JSON.stringify(
+      {
+        version: 1,
+        exportedAt: new Date().toISOString(),
+        history,
+        watchLater,
+        likedVideos,
+        customPlaylists,
+        savedPlaylists,
+        subscriptions,
+        settings,
+      },
+      null,
+      2
+    );
+  }, [history, watchLater, likedVideos, customPlaylists, savedPlaylists, subscriptions, settings]);
+
+  const importUserData = useCallback(
+    (jsonStr: string) => {
+      try {
+        const data = JSON.parse(jsonStr);
+        if (Array.isArray(data.history)) setHistory(data.history);
+        if (Array.isArray(data.watchLater)) setWatchLater(data.watchLater);
+        if (Array.isArray(data.likedVideos)) setLikedVideos(data.likedVideos);
+        if (Array.isArray(data.customPlaylists)) setCustomPlaylists(data.customPlaylists);
+        if (Array.isArray(data.savedPlaylists)) setSavedPlaylists(data.savedPlaylists);
+        if (Array.isArray(data.subscriptions)) setSubscriptions(data.subscriptions);
+        if (data.settings) setSettings((prev) => ({ ...prev, ...data.settings }));
+        showToast('Đã khôi phục dữ liệu thành công');
+        return true;
+      } catch {
+        showToast('Tệp sao lưu không hợp lệ');
+        return false;
+      }
+    },
+    [showToast]
+  );
+
+  return (
+    <AppContext.Provider
+      value={{
+        activeTab,
+        setActiveTab,
+        activeCategory,
+        setActiveCategory,
+        subRoute,
+        setSubRoute,
+        openChannel,
+        openPlaylist,
+        activeVideo,
+        playerMinimized,
+        setPlayerMinimized,
+        queue,
+        queueIndex,
+        shuffle,
+        setShuffle,
+        repeatMode,
+        cycleRepeatMode,
+        playVideo,
+        addToQueue,
+        playNext,
+        playPrev,
+        closePlayer,
+        history,
+        recordWatchProgress,
+        removeFromHistory,
+        clearHistory,
+        seedInitialData,
+        watchLater,
+        isWatchLater,
+        toggleWatchLater,
+        likedVideos,
+        isLiked,
+        toggleLike,
+        customPlaylists,
+        createPlaylist,
+        deletePlaylist,
+        renamePlaylist,
+        toggleVideoInPlaylist,
+        savedPlaylists,
+        isSavedPlaylist,
+        toggleSavePlaylist,
+        subscriptions,
+        isSubscribed,
+        toggleSubscribe,
+        searchOpen,
+        setSearchOpen,
+        searchHistory,
+        addSearchHistory,
+        removeSearchHistory,
+        clearSearchHistory,
+        notificationsOpen,
+        setNotificationsOpen,
+        notifications,
+        unreadCount,
+        markAllNotificationsRead,
+        menuVideo,
+        setMenuVideo,
+        saveModalVideo,
+        setSaveModalVideo,
+        toastMessage,
+        showToast,
+        settings,
+        updateSettings,
+        exportUserData,
+        importUserData,
+      }}
+    >
+      {children}
+    </AppContext.Provider>
+  );
+};
+
+export function useApp() {
+  const ctx = useContext(AppContext);
+  if (!ctx) throw new Error('useApp must be used inside AppProvider');
+  return ctx;
+}

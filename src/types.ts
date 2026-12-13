@@ -1,0 +1,109 @@
+export interface VideoItem {
+  id: string;
+  title: string;
+  thumbnail: string;
+  duration: string;
+  durationSeconds: number;
+  viewsText: string;
+  publishedText: string;
+  channelName: string;
+  channelId: string;
+  channelAvatar: string;
+  isLive?: boolean;
+  description?: string;
+}
+
+export interface VideoDetail extends VideoItem {
+  likesText: string;
+  subscribersText: string;
+  related: VideoItem[];
+  keywords: string[];
+}
+
+export interface PlaylistItem {
+  id: string;
+  title: string;
+  thumbnail: string;
+  videoCountText: string;
+  channelName: string;
+  channelId: string;
+}
+
+export interface PlaylistDetail extends PlaylistItem {
+  videos: VideoItem[];
+}
+
+export interface ChannelItem {
+  id: string;
+  name: string;
+  avatar: string;
+  subscribersText: string;
+  description: string;
+  banner?: string;
+}
+
+export interface ChannelDetail extends ChannelItem {
+  videos: VideoItem[];
+}
+
+export interface WatchHistoryEntry {
+  video: VideoItem;
+  watchedAt: number;
+  progressSeconds: number;
+  durationSeconds: number;
+}
+
+export interface CustomPlaylist {
+  id: string;
+  name: string;
+  description: string;
+  createdAt: number;
+  videos: VideoItem[];
+}
+
+export interface SubscribedChannel {
+  id: string;
+  name: string;
+  avatar: string;
+  subscribersText?: string;
+  subscribedAt: number;
+}
+
+export interface NotificationItem {
+  id: string;
+  title: string;
+  channelName: string;
+  channelAvatar: string;
+  thumbnail: string;
+  video: VideoItem;
+  timeText: string;
+  read: boolean;
+}
+
+export interface UserSettings {
+  displayName: string;
+  region: 'VN' | 'US';
+  autoplay: boolean;
+  defaultSpeed: number;
+  youtubeApiKey: string;
+}
+
+export type MainTab = 'home' | 'subscriptions' | 'playlists' | 'profile';
+
+export type CategorySlug =
+  | 'home'
+  | 'trending'
+  | 'live'
+  | 'movies'
+  | 'music'
+  | 'gaming'
+  | 'sports'
+  | 'tech'
+  | 'podcast';
+
+export interface HomeFeedResponse {
+  hero: VideoItem[];
+  seedHistory: VideoItem[];
+  recommended: VideoItem[];
+  featuredPlaylists: PlaylistItem[];
+}

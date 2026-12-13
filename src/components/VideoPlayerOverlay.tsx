@@ -1,0 +1,795 @@
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  Bell,
+  BellRing,
+  ChevronDown,
+  Clock,
+  ExternalLink,
+  Gauge,
+  Heart,
+  ListMusic,
+  ListPlus,
+  Maximize2,
+  Moon,
+  Pause,
+  Play,
+  Repeat,
+  Repeat1,
+  Share2,
+  Shuffle,
+  SkipBack,
+  SkipForward,
+  X,
+} from 'lucide-react';
+import { api } from '../api';
+import { useApp } from '../store/AppContext';
+import type { VideoDetail, VideoItem } from '../types';
+import { ChannelAvatar, CompactVideoRow } from './VideoCard';
+
+declare global {
+  interface Window {
+    YT?: any;
+    onYouTubeIframeAPIReady?: () => void;
+  }
+}
+
+let ytApiPromise: Promise<any> | null = null;
+function loadYouTubeIframeAPI(): Promise<any> {
+  if (window.YT && window.YT.Player) return Promise.resolve(window.YT);
+  if (ytApiPromise) return ytApiPromise;
+  ytApiPromise = new Promise((resolve) => {
+    const prev = window.onYouTubeIframeAPIReady;
+    window.onYouTubeIframeAPIReady = () => {
+      if (prev) prev();
+      resolve(window.YT);
+    };
+    const tag = document.createElement('script');
+    tag.src = 'https://www.youtube.com/iframe_api';
+    document.head.appendChild(tag);
+  });
+  return ytApiPromise;
+}
+
+function parseTimestamp(str: string): number {
+  const parts = str.split(':').map((n) => parseInt(n, 10));
+  if (parts.length === 3) return parts[0] * 3600 + parts[1] * 60 + parts[2];
+  if (parts.length === 2) return parts[0] * 60 + parts[1];
+  return 0;
+}
+
+const SPEED_OPTIONS = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2];
+const SLEEP_OPTIONS = [
+  { label: 'Tắt', mins: 0 },
+  { label: '15 phút', mins: 15 },
+  { label: '30 phút', mins: 30 },
+  { label: '45 phút', mins: 45 },
+  { label: '60 phút', mins: 60 },
+];
+
+export const VideoPlayerOverlay: React.FC = () => {
+  const {
+    activeVideo,
+    playerMinimized,
+    setPlayerMinimized,
+    closePlayer,
+    queue,
+    queueIndex,
+    playVideo,
+    playNext,
+    playPrev,
+    shuffle,
+    setShuffle,
+    repeatMode,
+    cycleRepeatMode,
+    recordWatchProgress,
+    history,
+    isLiked,
+    toggleLike,
+    isWatchLater,
+    toggleWatchLater,
+    isSubscribed,
+    toggleSubscribe,
+    setSaveModalVideo,
+    openChannel,
+    showToast,
+    settings,
+  } = useApp();
+
+  const [detail, setDetail] = useState<VideoDetail | null>(null);
+  const [loadingDetail, setLoadingDetail] = useState(false);
+  const [descExpanded, setDescExpanded] = useState(false);
+  const [sideTab, setSideTab] = useState<'related' | 'queue'>('related');
+  const [isPlaying, setIsPlaying] = useState(true);
+  const [playbackSpeed, setPlaybackSpeed] = useState(settings.defaultSpeed || 1);
+  const [showSpeedMenu, setShowSpeedMenu] = useState(false);
+  const [sleepMinutes, setSleepMinutes] = useState(0);
+  const [showSleepMenu, setShowSleepMenu] = useState(false);
+  const [currentTime, setCurrentTime] = useState(0);
+  const [duration, setDuration] = useState(0);
+
+  const playerContainerRef = useRef<HTMLDivElement | null>(null);
+  const playerRef = useRef<any>(null);
+  const activeVideoRef = useRef<VideoItem | null>(activeVideo);
+  const playNextRef = useRef(playNext);
+  const autoplayRef = useRef(settings.autoplay);
+  const recordRef = useRef(recordWatchProgress);
+
+  activeVideoRef.current = activeVideo;
+  playNextRef.current = playNext;
+  autoplayRef.current = settings.autoplay;
+  recordRef.current = recordWatchProgress;
+
+  // Fetch full video details & related videos
+  useEffect(() => {
+    if (!activeVideo) {
+      setDetail(null);
+      return;
+    }
+    let cancelled = false;
+    setLoadingDetail(true);
+    setDescExpanded(false);
+
+    api
+      .getVideo(activeVideo.id, settings.region)
+      .then((res) => {
+        if (!cancelled) setDetail(res);
+      })
+      .catch(() => {
+        if (!cancelled) setDetail(null);
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingDetail(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [activeVideo?.id, settings.region]);
+
+  // Mount & manage YouTube IFrame Player API
+  useEffect(() => {
+    if (!activeVideo) {
+      if (playerRef.current) {
+        try {
+          playerRef.current.destroy();
+        } catch {
+          // ignore
+        }
+        playerRef.current = null;
+      }
+      return;
+    }
+
+    // Resume from watch history if watched > 15s and not finished
+    const histEntry = history.find((h) => h.video.id === activeVideo.id);
+    const startSec =
+      histEntry &&
+      histEntry.progressSeconds > 15 &&
+      histEntry.durationSeconds > 60 &&
+      histEntry.progressSeconds < histEntry.durationSeconds - 20
+        ? Math.floor(histEntry.progressSeconds)
+        : 0;
+
+    let cancelled = false;
+
+    loadYouTubeIframeAPI().then((YT) => {
+      if (cancelled) return;
+
+      if (playerRef.current && typeof playerRef.current.loadVideoById === 'function') {
+        playerRef.current.loadVideoById({
+          videoId: activeVideo.id,
+          startSeconds: startSec,
+        });
+        setIsPlaying(true);
+        return;
+      }
+
+      if (!playerContainerRef.current) return;
+      playerContainerRef.current.innerHTML = '';
+      const mountEl = document.createElement('div');
+      playerContainerRef.current.appendChild(mountEl);
+
+      playerRef.current = new YT.Player(mountEl, {
+        width: '100%',
+        height: '100%',
+        videoId: activeVideo.id,
+        playerVars: {
+          autoplay: 1,
+          rel: 0,
+          modestbranding: 1,
+          playsinline: 1,
+          start: startSec,
+        },
+        events: {
+          onReady: (e: any) => {
+            try {
+              e.target.setPlaybackRate(playbackSpeed);
+              e.target.playVideo();
+            } catch {
+              // ignore
+            }
+          },
+          onStateChange: (e: any) => {
+            // 1 = PLAYING, 2 = PAUSED, 0 = ENDED
+            if (e.data === 1) setIsPlaying(true);
+            else if (e.data === 2) setIsPlaying(false);
+            else if (e.data === 0) {
+              setIsPlaying(false);
+              if (autoplayRef.current) {
+                playNextRef.current();
+              }
+            }
+          },
+        },
+      });
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [activeVideo?.id]);
+
+  // Periodically sync playback progress into Watch History
+  useEffect(() => {
+    if (!activeVideo) return;
+    const interval = setInterval(() => {
+      const p = playerRef.current;
+      if (!p || typeof p.getCurrentTime !== 'function') return;
+      try {
+        const cur = p.getCurrentTime() || 0;
+        const dur = p.getDuration() || activeVideoRef.current?.durationSeconds || 0;
+        setCurrentTime(cur);
+        if (dur > 0) setDuration(dur);
+        if (cur > 3 && activeVideoRef.current) {
+          recordRef.current(activeVideoRef.current, cur, dur);
+        }
+      } catch {
+        // ignore
+      }
+    }, 3000);
+    return () => clearInterval(interval);
+  }, [activeVideo?.id]);
+
+  // Sleep Timer countdown
+  useEffect(() => {
+    if (sleepMinutes <= 0) return;
+    const timer = setTimeout(() => {
+      try {
+        playerRef.current?.pauseVideo();
+      } catch {
+        // ignore
+      }
+      setSleepMinutes(0);
+      showToast('Hẹn giờ tắt: Đã tạm dừng phát video');
+    }, sleepMinutes * 60 * 1000);
+    return () => clearTimeout(timer);
+  }, [sleepMinutes, showToast]);
+
+  // Clean up player on unmount
+  useEffect(() => {
+    return () => {
+      if (playerRef.current) {
+        try {
+          playerRef.current.destroy();
+        } catch {
+          // ignore
+        }
+        playerRef.current = null;
+      }
+    };
+  }, []);
+
+  if (!activeVideo) return null;
+
+  const v = detail || activeVideo;
+  const liked = isLiked(v.id);
+  const inWatchLater = isWatchLater(v.id);
+  const subscribed = isSubscribed(v.channelId);
+
+  const togglePlayPause = () => {
+    const p = playerRef.current;
+    if (!p) return;
+    try {
+      if (isPlaying) p.pauseVideo();
+      else p.playVideo();
+    } catch {
+      // ignore
+    }
+  };
+
+  const seekTo = (seconds: number) => {
+    try {
+      playerRef.current?.seekTo(seconds, true);
+      playerRef.current?.playVideo();
+      showToast(`Chuyển tới ${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`);
+    } catch {
+      // ignore
+    }
+  };
+
+  const changeSpeed = (rate: number) => {
+    setPlaybackSpeed(rate);
+    setShowSpeedMenu(false);
+    try {
+      playerRef.current?.setPlaybackRate(rate);
+    } catch {
+      // ignore
+    }
+    showToast(`Tốc độ phát: ${rate}x`);
+  };
+
+  const handleShare = async () => {
+    const t = Math.floor(currentTime);
+    const url = `https://www.youtube.com/watch?v=${v.id}${t > 5 ? `&t=${t}s` : ''}`;
+    try {
+      if (navigator.share) {
+        await navigator.share({ title: v.title, url });
+      } else {
+        await navigator.clipboard.writeText(url);
+        showToast('Đã sao chép liên kết video YouTube');
+      }
+    } catch {
+      await navigator.clipboard.writeText(url).catch(() => {});
+      showToast('Đã sao chép liên kết video YouTube');
+    }
+  };
+
+  const renderDescriptionWithTimestamps = (text: string) => {
+    const regex = /(\b\d{1,2}:\d{2}(?::\d{2})?\b)/g;
+    const parts = text.split(regex);
+    return parts.map((part, idx) => {
+      if (/^\d{1,2}:\d{2}(?::\d{2})?$/.test(part)) {
+        return (
+          <button
+            key={idx}
+            onClick={() => seekTo(parseTimestamp(part))}
+            className="text-[#38a8ff] hover:underline font-medium cursor-pointer"
+          >
+            {part}
+          </button>
+        );
+      }
+      return <React.Fragment key={idx}>{part}</React.Fragment>;
+    });
+  };
+
+  const progressPct = duration > 0 ? Math.min(100, (currentTime / duration) * 100) : 0;
+
+  return (
+    <>
+      {/* Main Fullscreen / Modal Container — stays mounted even when minimized so YouTube playback NEVER drops! */}
+      <div
+        className={
+          playerMinimized
+            ? 'fixed bottom-[76px] lg:bottom-4 right-3 left-3 sm:left-auto sm:w-[390px] z-40 rounded-2xl bg-[#14161f]/95 backdrop-blur-2xl border border-white/[0.12] shadow-2xl shadow-black/70 overflow-hidden transition-all'
+            : 'fixed inset-0 z-50 bg-[#0b0c10] overflow-y-auto'
+        }
+      >
+        {/* Top bar when expanded */}
+        {!playerMinimized && (
+          <div className="sticky top-0 z-20 flex items-center justify-between px-4 h-13 bg-[#0b0c10]/90 backdrop-blur-xl border-b border-white/[0.06]">
+            <button
+              onClick={() => setPlayerMinimized(true)}
+              className="flex items-center gap-2 px-3 py-1.5 rounded-full bg-white/[0.07] hover:bg-white/[0.13] text-sm font-medium text-white transition cursor-pointer"
+            >
+              <ChevronDown className="w-4 h-4" />
+              <span>Thu nhỏ</span>
+            </button>
+
+            <span className="text-xs font-medium text-[#8e929f] truncate max-w-[45%] hidden sm:block">
+              {v.channelName}
+            </span>
+
+            <div className="flex items-center gap-2">
+              <a
+                href={`https://www.youtube.com/watch?v=${v.id}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white/[0.07] hover:bg-white/[0.13] text-xs font-medium text-[#d4d8e4] transition"
+              >
+                <ExternalLink className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">YouTube</span>
+              </a>
+              <button
+                onClick={closePlayer}
+                className="w-8 h-8 rounded-full bg-white/[0.07] hover:bg-white/[0.15] flex items-center justify-center text-white cursor-pointer"
+                aria-label="Đóng trình phát"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Responsive Two-Column Layout on Desktop when expanded; Compact Horizontal Bar when minimized */}
+        <div
+          className={
+            playerMinimized
+              ? 'flex items-center gap-3 p-2'
+              : 'max-w-7xl mx-auto lg:grid lg:grid-cols-12 lg:gap-6 lg:px-6 lg:py-5 pb-12'
+          }
+        >
+          {/* Left Column: Video Frame + Metadata */}
+          <div className={playerMinimized ? 'w-28 shrink-0' : 'lg:col-span-8'}>
+            {/* Persistent IFrame Container */}
+            <div
+              className={`relative bg-black overflow-hidden ${
+                playerMinimized
+                  ? 'w-28 aspect-video rounded-lg'
+                  : 'w-full aspect-video lg:rounded-2xl ring-1 ring-white/[0.08] shadow-2xl shadow-black/60'
+              }`}
+            >
+              <div ref={playerContainerRef} className="w-full h-full" />
+            </div>
+
+            {/* Expanded Video Metadata & Action Bar */}
+            {!playerMinimized && (
+              <div className="px-4 lg:px-0 pt-4 space-y-4">
+                <div>
+                  <h1 className="text-[17px] sm:text-[20px] font-bold text-white leading-snug">
+                    {v.title}
+                  </h1>
+                  <p className="text-[13px] text-[#8e929f] mt-1.5">
+                    {[
+                      v.viewsText ? `${v.viewsText} lượt xem` : '',
+                      v.publishedText,
+                    ]
+                      .filter(Boolean)
+                      .join(' • ')}
+                  </p>
+                </div>
+
+                {/* Channel Row + Subscribe Button */}
+                <div className="flex items-center justify-between gap-3 py-2 border-y border-white/[0.07]">
+                  <div
+                    onClick={() => openChannel(v.channelId, v.channelName, v.channelAvatar)}
+                    className="flex items-center gap-3 min-w-0 cursor-pointer"
+                  >
+                    <ChannelAvatar src={v.channelAvatar} name={v.channelName} size="md" />
+                    <div className="min-w-0">
+                      <p className="text-[14.5px] font-semibold text-white truncate">
+                        {v.channelName}
+                      </p>
+                      <p className="text-[12px] text-[#8e929f] truncate">
+                        {detail?.subscribersText || 'Kênh YouTube'}
+                      </p>
+                    </div>
+                  </div>
+
+                  <button
+                    onClick={() =>
+                      toggleSubscribe({
+                        id: v.channelId,
+                        name: v.channelName,
+                        avatar: v.channelAvatar,
+                        subscribersText: detail?.subscribersText,
+                      })
+                    }
+                    className={`shrink-0 flex items-center gap-1.5 px-4 py-2 rounded-full text-[13px] font-semibold transition cursor-pointer active:scale-95 ${
+                      subscribed
+                        ? 'bg-white/[0.1] text-white border border-white/15 hover:bg-white/[0.15]'
+                        : 'pill-active-blue text-white'
+                    }`}
+                  >
+                    {subscribed ? (
+                      <>
+                        <BellRing className="w-4 h-4 text-[#38a8ff]" />
+                        <span>Đã đăng ký</span>
+                      </>
+                    ) : (
+                      <>
+                        <Bell className="w-4 h-4" />
+                        <span>Đăng ký</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+
+                {/* Quick Action Pills */}
+                <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1">
+                  <button
+                    onClick={() => toggleLike(v)}
+                    className={`shrink-0 flex items-center gap-1.5 px-3.5 py-2 rounded-full text-[13px] font-medium transition cursor-pointer ${
+                      liked
+                        ? 'bg-[#ee272b]/20 text-[#ff5c62] border border-[#ee272b]/40'
+                        : 'pill-glass text-white'
+                    }`}
+                  >
+                    <Heart className={`w-4 h-4 ${liked ? 'fill-[#ff5c62]' : ''}`} />
+                    <span>{detail?.likesText || (liked ? 'Đã thích' : 'Thích')}</span>
+                  </button>
+
+                  <button
+                    onClick={() => toggleWatchLater(v)}
+                    className={`shrink-0 flex items-center gap-1.5 px-3.5 py-2 rounded-full text-[13px] font-medium transition cursor-pointer ${
+                      inWatchLater
+                        ? 'bg-[#1d9bf0]/20 text-[#38a8ff] border border-[#1d9bf0]/40'
+                        : 'pill-glass text-white'
+                    }`}
+                  >
+                    <Clock className="w-4 h-4" />
+                    <span>{inWatchLater ? 'Đã lưu Xem sau' : 'Xem sau'}</span>
+                  </button>
+
+                  <button
+                    onClick={() => setSaveModalVideo(v)}
+                    className="shrink-0 flex items-center gap-1.5 px-3.5 py-2 rounded-full text-[13px] font-medium pill-glass text-white cursor-pointer"
+                  >
+                    <ListPlus className="w-4 h-4" />
+                    <span>Lưu Playlist</span>
+                  </button>
+
+                  <button
+                    onClick={handleShare}
+                    className="shrink-0 flex items-center gap-1.5 px-3.5 py-2 rounded-full text-[13px] font-medium pill-glass text-white cursor-pointer"
+                  >
+                    <Share2 className="w-4 h-4" />
+                    <span>Chia sẻ</span>
+                  </button>
+
+                  {/* Playback Speed */}
+                  <div className="relative shrink-0">
+                    <button
+                      onClick={() => {
+                        setShowSpeedMenu((s) => !s);
+                        setShowSleepMenu(false);
+                      }}
+                      className="flex items-center gap-1.5 px-3.5 py-2 rounded-full text-[13px] font-medium pill-glass text-white cursor-pointer"
+                    >
+                      <Gauge className="w-4 h-4 text-[#38a8ff]" />
+                      <span>{playbackSpeed}x</span>
+                    </button>
+                    {showSpeedMenu && (
+                      <div className="absolute left-0 bottom-12 z-30 w-28 py-1 rounded-xl bg-[#181a24] border border-white/15 shadow-xl">
+                        {SPEED_OPTIONS.map((r) => (
+                          <button
+                            key={r}
+                            onClick={() => changeSpeed(r)}
+                            className={`w-full px-3 py-1.5 text-left text-xs font-medium hover:bg-white/10 cursor-pointer ${
+                              playbackSpeed === r ? 'text-[#38a8ff]' : 'text-white'
+                            }`}
+                          >
+                            {r === 1 ? '1x (Chuẩn)' : `${r}x`}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Sleep Timer */}
+                  <div className="relative shrink-0">
+                    <button
+                      onClick={() => {
+                        setShowSleepMenu((s) => !s);
+                        setShowSpeedMenu(false);
+                      }}
+                      className={`flex items-center gap-1.5 px-3.5 py-2 rounded-full text-[13px] font-medium transition cursor-pointer ${
+                        sleepMinutes > 0
+                          ? 'bg-[#1d9bf0]/20 text-[#38a8ff] border border-[#1d9bf0]/40'
+                          : 'pill-glass text-white'
+                      }`}
+                    >
+                      <Moon className="w-4 h-4" />
+                      <span>{sleepMinutes > 0 ? `${sleepMinutes}p` : 'Hẹn giờ'}</span>
+                    </button>
+                    {showSleepMenu && (
+                      <div className="absolute right-0 bottom-12 z-30 w-32 py-1 rounded-xl bg-[#181a24] border border-white/15 shadow-xl">
+                        {SLEEP_OPTIONS.map((opt) => (
+                          <button
+                            key={opt.mins}
+                            onClick={() => {
+                              setSleepMinutes(opt.mins);
+                              setShowSleepMenu(false);
+                              showToast(
+                                opt.mins > 0
+                                  ? `Đã đặt hẹn giờ tắt sau ${opt.mins} phút`
+                                  : 'Đã tắt hẹn giờ'
+                              );
+                            }}
+                            className={`w-full px-3 py-1.5 text-left text-xs font-medium hover:bg-white/10 cursor-pointer ${
+                              sleepMinutes === opt.mins ? 'text-[#38a8ff]' : 'text-white'
+                            }`}
+                          >
+                            {opt.label}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                {/* Queue Transport Bar */}
+                {queue.length > 1 && (
+                  <div className="flex items-center justify-between px-4 py-2.5 rounded-xl bg-white/[0.04] border border-white/[0.07]">
+                    <div className="flex items-center gap-2 text-xs text-[#9ba0ae]">
+                      <ListMusic className="w-4 h-4 text-[#38a8ff]" />
+                      <span>
+                        Hàng chờ: <strong className="text-white">{queueIndex + 1}</strong> / {queue.length}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        onClick={() => setShuffle(!shuffle)}
+                        className={`p-1.5 rounded-lg transition cursor-pointer ${
+                          shuffle ? 'bg-[#1d9bf0]/20 text-[#38a8ff]' : 'text-[#8e929f] hover:text-white'
+                        }`}
+                        title="Trộn bài"
+                      >
+                        <Shuffle className="w-4 h-4" />
+                      </button>
+                      <button
+                        onClick={playPrev}
+                        className="p-1.5 rounded-lg text-white hover:bg-white/10 cursor-pointer"
+                        title="Video trước"
+                      >
+                        <SkipBack className="w-4 h-4" />
+                      </button>
+                      <button
+                        onClick={playNext}
+                        className="p-1.5 rounded-lg text-white hover:bg-white/10 cursor-pointer"
+                        title="Video tiếp theo"
+                      >
+                        <SkipForward className="w-4 h-4" />
+                      </button>
+                      <button
+                        onClick={cycleRepeatMode}
+                        className={`p-1.5 rounded-lg transition cursor-pointer ${
+                          repeatMode !== 'off'
+                            ? 'bg-[#1d9bf0]/20 text-[#38a8ff]'
+                            : 'text-[#8e929f] hover:text-white'
+                        }`}
+                        title="Lặp lại"
+                      >
+                        {repeatMode === 'one' ? (
+                          <Repeat1 className="w-4 h-4" />
+                        ) : (
+                          <Repeat className="w-4 h-4" />
+                        )}
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {/* Expandable Description with Clickable Timestamps */}
+                <div className="rounded-2xl bg-white/[0.045] border border-white/[0.06] p-3.5">
+                  <div className="flex items-center justify-between mb-1.5">
+                    <span className="text-xs font-semibold text-[#c2c6d4] uppercase tracking-wide">
+                      Mô tả video
+                    </span>
+                    <button
+                      onClick={() => setDescExpanded((e) => !e)}
+                      className="text-xs font-semibold text-[#38a8ff] hover:underline cursor-pointer"
+                    >
+                      {descExpanded ? 'Thu gọn' : 'Xem thêm'}
+                    </button>
+                  </div>
+                  <p
+                    className={`text-[13px] text-[#cfd3de] whitespace-pre-line leading-relaxed ${
+                      descExpanded ? '' : 'line-clamp-3'
+                    }`}
+                  >
+                    {detail?.description
+                      ? renderDescriptionWithTimestamps(detail.description)
+                      : loadingDetail
+                      ? 'Đang tải mô tả video từ YouTube...'
+                      : 'Không có mô tả cho video này.'}
+                  </p>
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* Minimized Mini-Player Controls */}
+          {playerMinimized && (
+            <div className="flex-1 min-w-0 flex items-center gap-2 pr-1">
+              <div
+                onClick={() => setPlayerMinimized(false)}
+                className="flex-1 min-w-0 cursor-pointer"
+              >
+                <p className="text-[13px] font-semibold text-white truncate">{v.title}</p>
+                <p className="text-[11.5px] text-[#8e929f] truncate">{v.channelName}</p>
+              </div>
+              <button
+                onClick={togglePlayPause}
+                className="w-9 h-9 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center text-white cursor-pointer"
+                aria-label={isPlaying ? 'Tạm dừng' : 'Phát'}
+              >
+                {isPlaying ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4 ml-0.5" />}
+              </button>
+              <button
+                onClick={() => setPlayerMinimized(false)}
+                className="w-8 h-8 rounded-full hover:bg-white/10 flex items-center justify-center text-[#9ba0ae] hover:text-white cursor-pointer"
+                aria-label="Mở rộng"
+              >
+                <Maximize2 className="w-4 h-4" />
+              </button>
+              <button
+                onClick={closePlayer}
+                className="w-8 h-8 rounded-full hover:bg-white/10 flex items-center justify-center text-[#9ba0ae] hover:text-white cursor-pointer"
+                aria-label="Đóng"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          )}
+
+          {/* Right Column: Related Videos & Queue (Expanded only) */}
+          {!playerMinimized && (
+            <div className="lg:col-span-4 px-4 lg:px-0 mt-6 lg:mt-0 space-y-3">
+              <div className="flex items-center gap-2">
+                <button
+                  onClick={() => setSideTab('related')}
+                  className={`px-3.5 py-1.5 rounded-full text-xs font-semibold transition cursor-pointer ${
+                    sideTab === 'related' ? 'pill-active-blue text-white' : 'pill-glass text-[#c7cbd6]'
+                  }`}
+                >
+                  Video liên quan
+                </button>
+                <button
+                  onClick={() => setSideTab('queue')}
+                  className={`px-3.5 py-1.5 rounded-full text-xs font-semibold transition cursor-pointer ${
+                    sideTab === 'queue' ? 'pill-active-blue text-white' : 'pill-glass text-[#c7cbd6]'
+                  }`}
+                >
+                  Hàng chờ ({queue.length})
+                </button>
+              </div>
+
+              {sideTab === 'related' ? (
+                <div className="space-y-1">
+                  {loadingDetail && !detail ? (
+                    Array.from({ length: 6 }).map((_, i) => (
+                      <div key={i} className="flex gap-3 p-2">
+                        <div className="w-36 aspect-video rounded-lg skeleton shrink-0" />
+                        <div className="flex-1 space-y-2 py-1">
+                          <div className="h-3.5 w-full rounded skeleton" />
+                          <div className="h-3 w-2/3 rounded skeleton" />
+                        </div>
+                      </div>
+                    ))
+                  ) : (detail?.related || []).length > 0 ? (
+                    detail!.related.map((rv, idx) => (
+                      <CompactVideoRow
+                        key={rv.id}
+                        video={rv}
+                        queue={detail!.related}
+                        index={idx}
+                        isPlaying={rv.id === v.id}
+                      />
+                    ))
+                  ) : (
+                    <p className="text-sm text-[#8e929f] py-6 text-center">
+                      Chưa có video liên quan.
+                    </p>
+                  )}
+                </div>
+              ) : (
+                <div className="space-y-1">
+                  {queue.map((qv, idx) => (
+                    <CompactVideoRow
+                      key={`${qv.id}_${idx}`}
+                      video={qv}
+                      queue={queue}
+                      index={idx}
+                      isPlaying={idx === queueIndex}
+                    />
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+
+        {/* Bottom blue progress line on Mini-Player */}
+        {playerMinimized && (
+          <div className="h-[2.5px] w-full bg-white/10">
+            <div
+              className="h-full bg-[#1d9bf0] transition-all duration-500"
+              style={{ width: `${progressPct}%` }}
+            />
+          </div>
+        )}
+      </div>
+    </>
+  );
+};
