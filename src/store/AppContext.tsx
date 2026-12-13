@@ -133,6 +133,9 @@ interface AppContextValue {
   cycleRepeatMode: () => void;
   playVideo: (video: VideoItem, newQueue?: VideoItem[], startIndex?: number, startAtSeconds?: number) => void;
   addToQueue: (video: VideoItem) => void;
+  appendVideosToQueue: (videos: VideoItem[]) => void;
+  removeFromQueue: (indices: number[]) => void;
+  moveQueueItem: (fromIndex: number, toIndex: number) => void;
   playNext: () => void;
   playPrev: () => void;
   closePlayer: () => void;
@@ -880,6 +883,70 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     [showToast]
   );
 
+  const appendVideosToQueue = useCallback(
+    (videos: VideoItem[]) => {
+      let addedCount = 0;
+      setQueue((prev) => {
+        const existing = new Set(prev.map((v) => v.id));
+        const toAdd = videos.filter((v) => !existing.has(v.id));
+        addedCount = toAdd.length;
+        return toAdd.length > 0 ? [...prev, ...toAdd] : prev;
+      });
+      if (addedCount > 0) {
+        showToast(`Đã thêm ${addedCount} bài vào danh sách phát`);
+      } else {
+        showToast('Tất cả bài gợi ý đã có trong danh sách');
+      }
+    },
+    [showToast]
+  );
+
+  const removeFromQueue = useCallback(
+    (indicesToRemove: number[]) => {
+      if (indicesToRemove.length === 0) return;
+      const removeSet = new Set(indicesToRemove);
+      setQueue((prev) => {
+        const currentItem = prev[queueIndex];
+        const nextQueue = prev.filter((_, idx) => !removeSet.has(idx));
+        if (nextQueue.length === 0) {
+          setQueueIndex(0);
+          return nextQueue;
+        }
+        const newIdx = currentItem ? nextQueue.findIndex((v) => v.id === currentItem.id) : -1;
+        setQueueIndex(newIdx >= 0 ? newIdx : Math.min(queueIndex, nextQueue.length - 1));
+        return nextQueue;
+      });
+      showToast(`Đã xóa ${indicesToRemove.length} bài khỏi danh sách`);
+    },
+    [queueIndex, showToast]
+  );
+
+  const moveQueueItem = useCallback(
+    (fromIndex: number, toIndex: number) => {
+      if (fromIndex === toIndex) return;
+      setQueue((prev) => {
+        if (
+          fromIndex < 0 ||
+          toIndex < 0 ||
+          fromIndex >= prev.length ||
+          toIndex >= prev.length
+        ) {
+          return prev;
+        }
+        const currentItem = prev[queueIndex];
+        const updated = [...prev];
+        const [moved] = updated.splice(fromIndex, 1);
+        updated.splice(toIndex, 0, moved);
+        if (currentItem) {
+          const newIdx = updated.findIndex((v) => v.id === currentItem.id);
+          if (newIdx >= 0) setQueueIndex(newIdx);
+        }
+        return updated;
+      });
+    },
+    [queueIndex]
+  );
+
   const playNext = useCallback(() => {
     if (queue.length === 0) return;
     if (repeatMode === 'one' && activeVideo) {
@@ -1223,6 +1290,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         cycleRepeatMode,
         playVideo,
         addToQueue,
+        appendVideosToQueue,
+        removeFromQueue,
+        moveQueueItem,
         playNext,
         playPrev,
         closePlayer,

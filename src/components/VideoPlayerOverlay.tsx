@@ -13,9 +13,11 @@ import {
   Heart,
   ListMusic,
   ListPlus,
+  Menu,
   Moon,
   Pause,
   Play,
+  Plus,
   Repeat,
   Repeat1,
   RotateCcw,
@@ -24,6 +26,7 @@ import {
   Shuffle,
   SkipBack,
   SkipForward,
+  Trash2,
   Video,
   X,
 } from 'lucide-react';
@@ -103,6 +106,9 @@ export const VideoPlayerOverlay: React.FC = () => {
     queue,
     queueIndex,
     playVideo,
+    appendVideosToQueue,
+    removeFromQueue,
+    moveQueueItem,
     playNext,
     playPrev,
     shuffle,
@@ -137,6 +143,10 @@ export const VideoPlayerOverlay: React.FC = () => {
   const [duration, setDuration] = useState(0);
   const [needsTapToPlay, setNeedsTapToPlay] = useState(false);
   const [audioMode, setAudioMode] = useState(false);
+  const [audioQueueOpen, setAudioQueueOpen] = useState(false);
+  const [queueSelectMode, setQueueSelectMode] = useState(false);
+  const [selectedQueueIndices, setSelectedQueueIndices] = useState<number[]>([]);
+  const [draggingQueueIdx, setDraggingQueueIdx] = useState<number | null>(null);
   const [oledDimMode, setOledDimMode] = useState(false);
   const [dragY, setDragY] = useState(0);
   const [isDragging, setIsDragging] = useState(false);
@@ -625,6 +635,9 @@ export const VideoPlayerOverlay: React.FC = () => {
   useEffect(() => {
     if (!activeVideo || playerMinimized) {
       setAudioMode(false);
+      setAudioQueueOpen(false);
+      setQueueSelectMode(false);
+      setSelectedQueueIndices([]);
       setOledDimMode(false);
     }
   }, [activeVideo, playerMinimized]);
@@ -1651,34 +1664,50 @@ export const VideoPlayerOverlay: React.FC = () => {
               </button>
             </div>
 
-            {/* Bottom Utility Buttons: OLED Screen-Off, Speed, Sleep Timer */}
-            <div className="w-full grid grid-cols-3 gap-2 pt-2">
+            {/* Bottom Utility Buttons: Queue List, OLED Screen-Off, Speed, Sleep Timer */}
+            <div className="w-full grid grid-cols-4 gap-2 pt-2">
+              <button
+                onClick={() => {
+                  setQueueSelectMode(false);
+                  setSelectedQueueIndices([]);
+                  setAudioQueueOpen(true);
+                }}
+                className="flex flex-col items-center gap-1 py-2.5 px-1.5 rounded-2xl bg-white/[0.07] hover:bg-white/[0.13] border border-white/[0.08] text-white cursor-pointer"
+              >
+                <ListMusic className="w-4 h-4 text-[#38a8ff]" />
+                <span className="text-[10.5px] font-medium whitespace-nowrap">
+                  Danh sách ({queue.length})
+                </span>
+              </button>
+
               <button
                 onClick={() => {
                   setOledDimMode(true);
                   showToast('Đã bật tối màn hình OLED — chạm đúp để mở lại');
                 }}
-                className="flex flex-col items-center gap-1 py-2.5 px-2 rounded-2xl bg-white/[0.07] hover:bg-white/[0.13] border border-white/[0.08] text-white cursor-pointer"
+                className="flex flex-col items-center gap-1 py-2.5 px-1.5 rounded-2xl bg-white/[0.07] hover:bg-white/[0.13] border border-white/[0.08] text-white cursor-pointer"
               >
                 <EyeOff className="w-4 h-4 text-[#38a8ff]" />
-                <span className="text-[11px] font-medium">Tối màn hình</span>
+                <span className="text-[10.5px] font-medium whitespace-nowrap">Tối màn hình</span>
               </button>
 
               <button
                 onClick={() => setShowSpeedMenu(true)}
-                className="flex flex-col items-center gap-1 py-2.5 px-2 rounded-2xl bg-white/[0.07] hover:bg-white/[0.13] border border-white/[0.08] text-white cursor-pointer"
+                className="flex flex-col items-center gap-1 py-2.5 px-1.5 rounded-2xl bg-white/[0.07] hover:bg-white/[0.13] border border-white/[0.08] text-white cursor-pointer"
               >
                 <Gauge className="w-4 h-4 text-[#38a8ff]" />
-                <span className="text-[11px] font-medium">Tốc độ {playbackSpeed}x</span>
+                <span className="text-[10.5px] font-medium whitespace-nowrap">
+                  Tốc độ {playbackSpeed}x
+                </span>
               </button>
 
               <button
                 onClick={() => setShowSleepMenu(true)}
-                className="flex flex-col items-center gap-1 py-2.5 px-2 rounded-2xl bg-white/[0.07] hover:bg-white/[0.13] border border-white/[0.08] text-white cursor-pointer"
+                className="flex flex-col items-center gap-1 py-2.5 px-1.5 rounded-2xl bg-white/[0.07] hover:bg-white/[0.13] border border-white/[0.08] text-white cursor-pointer"
               >
                 <Moon className="w-4 h-4 text-[#38a8ff]" />
-                <span className="text-[11px] font-medium">
-                  {sleepMinutes > 0 ? `Tắt sau ${sleepMinutes}p` : 'Hẹn giờ tắt'}
+                <span className="text-[10.5px] font-medium whitespace-nowrap">
+                  {sleepMinutes > 0 ? `${sleepMinutes} phút` : 'Hẹn giờ'}
                 </span>
               </button>
             </div>
@@ -1689,6 +1718,398 @@ export const VideoPlayerOverlay: React.FC = () => {
           </div>
         </div>
       )}
+
+      {/* Audio Queue / Up Next Overlay ("Danh sách phát" — matches reference music app design) */}
+      {v && !playerMinimized && audioMode && audioQueueOpen && !oledDimMode && (() => {
+        const upNextItems = [
+          ...queue.slice(queueIndex + 1).map((item, offset) => ({
+            item,
+            origIdx: queueIndex + 1 + offset,
+          })),
+          ...queue.slice(0, queueIndex).map((item, offset) => ({
+            item,
+            origIdx: offset,
+          })),
+        ];
+
+        const handleQueueReorderPointerMove = (clientX: number, clientY: number) => {
+          if (draggingQueueIdx === null) return;
+          const el = document.elementFromPoint(clientX, clientY);
+          const row = el?.closest?.('[data-queue-orig-idx]') as HTMLElement | null;
+          if (!row) return;
+          const targetIdx = parseInt(row.dataset.queueOrigIdx || '', 10);
+          if (!Number.isNaN(targetIdx) && targetIdx !== draggingQueueIdx) {
+            moveQueueItem(draggingQueueIdx, targetIdx);
+            setDraggingQueueIdx(targetIdx);
+          }
+        };
+
+        const toggleSelectIdx = (origIdx: number) => {
+          setSelectedQueueIndices((prev) =>
+            prev.includes(origIdx) ? prev.filter((i) => i !== origIdx) : [...prev, origIdx]
+          );
+        };
+
+        return (
+          <div
+            onPointerMove={(e) => {
+              if (e.pointerType === 'mouse' && draggingQueueIdx !== null) {
+                handleQueueReorderPointerMove(e.clientX, e.clientY);
+              }
+            }}
+            onPointerUp={() => {
+              if (draggingQueueIdx !== null) setDraggingQueueIdx(null);
+            }}
+            className="fixed inset-0 z-[57] bg-[#0b0d17] flex flex-col overflow-hidden"
+          >
+            {/* Ambient Album Backdrop with soft purple/indigo gradient */}
+            <div className="absolute inset-0 pointer-events-none overflow-hidden">
+              <img
+                src={v.thumbnail}
+                alt=""
+                className="w-full h-full object-cover scale-125 blur-3xl opacity-35"
+              />
+              <div className="absolute inset-0 bg-gradient-to-b from-[#0b1622]/75 via-[#1b1640]/85 to-[#090d16]/95" />
+            </div>
+
+            {/* Header: X | Danh sách phát (N) | Chọn */}
+            <div className="relative z-10 flex items-center justify-between px-4 pt-[calc(env(safe-area-inset-top)+12px)] pb-3">
+              <div className="flex items-center gap-3 min-w-0">
+                <button
+                  onClick={() => {
+                    setAudioQueueOpen(false);
+                    setQueueSelectMode(false);
+                    setSelectedQueueIndices([]);
+                  }}
+                  className="w-8 h-8 rounded-full hover:bg-white/10 flex items-center justify-center text-white cursor-pointer shrink-0"
+                  aria-label="Đóng danh sách phát"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+                <h2 className="text-[17px] font-bold text-white truncate">
+                  Danh sách phát ({queue.length})
+                </h2>
+              </div>
+
+              <button
+                onClick={() => {
+                  setQueueSelectMode((prev) => !prev);
+                  setSelectedQueueIndices([]);
+                }}
+                className={`px-3 py-1 rounded-full text-[13.5px] font-semibold transition cursor-pointer shrink-0 ${
+                  queueSelectMode
+                    ? 'bg-[#1d9bf0]/25 text-[#38a8ff]'
+                    : 'text-white/90 hover:text-white hover:bg-white/10'
+                }`}
+              >
+                {queueSelectMode ? 'Xong' : 'Chọn'}
+              </button>
+            </div>
+
+            {/* Currently Playing Highlighted Glass Row */}
+            <div className="relative z-10 px-4 pb-3">
+              <div className="flex items-center gap-3 p-2.5 rounded-2xl bg-white/[0.11] backdrop-blur-md border border-white/[0.12] shadow-lg">
+                <img
+                  src={v.thumbnail}
+                  alt={v.title}
+                  className="w-12 h-12 rounded-xl object-cover shrink-0 bg-[#181b28]"
+                />
+                <div className="flex-1 min-w-0">
+                  <p className="text-[14px] font-semibold text-white truncate leading-snug">
+                    {v.title}
+                  </p>
+                  <div className="flex items-center gap-1.5 mt-0.5 text-[12px] text-[#b4bad0]">
+                    <span className="px-1 py-[1px] rounded border border-white/25 text-[9.5px] font-bold leading-none text-white/80">
+                      HQ
+                    </span>
+                    <span className="truncate">{v.channelName}</span>
+                  </div>
+                </div>
+                {/* Animated Equalizer Bars */}
+                <div className="flex items-end gap-[2.5px] h-4 px-1.5 shrink-0" aria-hidden="true">
+                  <span
+                    className={`w-[3px] h-full rounded-full bg-white ${
+                      isPlaying ? 'eq-bar-1' : 'scale-y-50 opacity-60'
+                    }`}
+                  />
+                  <span
+                    className={`w-[3px] h-full rounded-full bg-white ${
+                      isPlaying ? 'eq-bar-2' : 'scale-y-75 opacity-60'
+                    }`}
+                  />
+                  <span
+                    className={`w-[3px] h-full rounded-full bg-white ${
+                      isPlaying ? 'eq-bar-3' : 'scale-y-40 opacity-60'
+                    }`}
+                  />
+                </div>
+              </div>
+            </div>
+
+            {/* Section Title: Phát tiếp theo + Multi-select / Related Suggestion Actions */}
+            <div className="relative z-10 flex items-center justify-between px-4 py-1.5">
+              <h3 className="text-[15px] font-bold text-white">Phát tiếp theo</h3>
+
+              {queueSelectMode ? (
+                <div className="flex items-center gap-2">
+                  <button
+                    onClick={() => {
+                      if (selectedQueueIndices.length === upNextItems.length) {
+                        setSelectedQueueIndices([]);
+                      } else {
+                        setSelectedQueueIndices(upNextItems.map((x) => x.origIdx));
+                      }
+                    }}
+                    className="text-xs font-semibold text-[#38a8ff] hover:underline cursor-pointer"
+                  >
+                    {selectedQueueIndices.length === upNextItems.length && upNextItems.length > 0
+                      ? 'Bỏ chọn'
+                      : 'Chọn tất cả'}
+                  </button>
+                  {selectedQueueIndices.length > 0 && (
+                    <button
+                      onClick={() => {
+                        removeFromQueue(selectedQueueIndices);
+                        setSelectedQueueIndices([]);
+                        setQueueSelectMode(false);
+                      }}
+                      className="flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#ee272b]/25 border border-[#ee272b]/45 text-xs font-semibold text-[#ff7c80] cursor-pointer"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      <span>Xóa ({selectedQueueIndices.length})</span>
+                    </button>
+                  )}
+                </div>
+              ) : (
+                detail?.related &&
+                detail.related.length > 0 && (
+                  <button
+                    onClick={() => appendVideosToQueue(detail.related.slice(0, 12))}
+                    className="flex items-center gap-1 px-2.5 py-1 rounded-full bg-white/[0.08] hover:bg-white/[0.14] text-[11.5px] font-semibold text-[#38a8ff] cursor-pointer"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>Thêm bài gợi ý</span>
+                  </button>
+                )
+              )}
+            </div>
+
+            {/* Scrollable Up Next Tracks List */}
+            <div className="relative z-10 flex-1 overflow-y-auto px-4 pb-3 space-y-1">
+              {upNextItems.length === 0 ? (
+                <div className="py-10 text-center space-y-3">
+                  <p className="text-sm text-[#9ba0ae]">
+                    Chưa có bài hát tiếp theo trong danh sách phát.
+                  </p>
+                  {detail?.related && detail.related.length > 0 && (
+                    <button
+                      onClick={() => appendVideosToQueue(detail.related.slice(0, 12))}
+                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full pill-active-blue text-xs font-semibold text-white cursor-pointer"
+                    >
+                      <Plus className="w-4 h-4" />
+                      <span>Nạp {Math.min(12, detail.related.length)} bài liên quan</span>
+                    </button>
+                  )}
+                </div>
+              ) : (
+                upNextItems.map(({ item, origIdx }) => {
+                  const isSelected = selectedQueueIndices.includes(origIdx);
+                  const isBeingDragged = draggingQueueIdx === origIdx;
+                  return (
+                    <div
+                      key={`${item.id}_${origIdx}`}
+                      data-queue-orig-idx={origIdx}
+                      onClick={() => {
+                        if (queueSelectMode) {
+                          toggleSelectIdx(origIdx);
+                        } else {
+                          playVideo(item, queue, origIdx);
+                        }
+                      }}
+                      className={`flex items-center gap-3 py-2 px-1.5 rounded-xl transition cursor-pointer ${
+                        isBeingDragged
+                          ? 'bg-white/[0.16] scale-[1.01] shadow-lg'
+                          : isSelected
+                          ? 'bg-[#1d9bf0]/15'
+                          : 'hover:bg-white/[0.06]'
+                      }`}
+                    >
+                      {queueSelectMode && (
+                        <span
+                          className={`w-5 h-5 rounded-full border flex items-center justify-center shrink-0 transition ${
+                            isSelected
+                              ? 'bg-[#1d9bf0] border-[#1d9bf0] text-white'
+                              : 'border-white/35'
+                          }`}
+                        >
+                          {isSelected && <Check className="w-3 h-3" />}
+                        </span>
+                      )}
+
+                      <img
+                        src={item.thumbnail}
+                        alt={item.title}
+                        loading="lazy"
+                        className="w-12 h-12 rounded-xl object-cover shrink-0 bg-[#181b28]"
+                      />
+
+                      <div className="flex-1 min-w-0">
+                        <p className="text-[14px] font-semibold text-white truncate leading-snug">
+                          {item.title}
+                        </p>
+                        <div className="flex items-center gap-1.5 mt-0.5 text-[12px] text-[#9ba0ae]">
+                          <span className="px-1 py-[1px] rounded border border-white/20 text-[9.5px] font-bold leading-none text-white/75 shrink-0">
+                            HQ
+                          </span>
+                          <span className="truncate">
+                            {item.channelName}
+                            {item.duration ? ` • ${item.duration}` : ''}
+                          </span>
+                        </div>
+                      </div>
+
+                      {!queueSelectMode && (
+                        <button
+                          type="button"
+                          onClick={(e) => e.stopPropagation()}
+                          onTouchStart={(e) => {
+                            e.stopPropagation();
+                            setDraggingQueueIdx(origIdx);
+                          }}
+                          onTouchMove={(e) => {
+                            if (draggingQueueIdx === null) return;
+                            e.preventDefault();
+                            const t = e.touches[0];
+                            if (t) handleQueueReorderPointerMove(t.clientX, t.clientY);
+                          }}
+                          onTouchEnd={() => setDraggingQueueIdx(null)}
+                          onTouchCancel={() => setDraggingQueueIdx(null)}
+                          onPointerDown={(e) => {
+                            if (e.pointerType === 'mouse') {
+                              e.stopPropagation();
+                              setDraggingQueueIdx(origIdx);
+                            }
+                          }}
+                          className="p-2 -mr-1 text-[#8e929f] hover:text-white touch-none cursor-grab active:cursor-grabbing shrink-0"
+                          aria-label="Kéo để sắp xếp thứ tự"
+                          title="Kéo lên xuống để sắp xếp"
+                        >
+                          <Menu className="w-5 h-5" />
+                        </button>
+                      )}
+                    </div>
+                  );
+                })
+              )}
+            </div>
+
+            {/* Docked Bottom Transport Bar (matches reference Image 2) */}
+            <div className="relative z-10 px-5 pt-2 pb-[calc(env(safe-area-inset-bottom)+14px)] bg-gradient-to-t from-black/80 via-black/45 to-transparent space-y-3">
+              {/* Shuffle | Scrubber | Repeat */}
+              <div className="flex items-center gap-3">
+                <button
+                  onClick={() => setShuffle(!shuffle)}
+                  className={`p-1.5 rounded-full transition cursor-pointer ${
+                    shuffle ? 'text-[#a855f7]' : 'text-[#9ba0ae] hover:text-white'
+                  }`}
+                  aria-label="Trộn bài"
+                >
+                  <Shuffle className="w-4 h-4" />
+                </button>
+
+                <input
+                  type="range"
+                  min={0}
+                  max={Math.max(1, Math.floor(duration || v.durationSeconds || 100))}
+                  value={Math.min(
+                    Math.floor(currentTime),
+                    Math.floor(duration || v.durationSeconds || 100)
+                  )}
+                  onChange={(e) => {
+                    const sec = Number(e.target.value);
+                    setCurrentTime(sec);
+                    try {
+                      playerRef.current?.seekTo(sec, true);
+                    } catch {
+                      // ignore
+                    }
+                  }}
+                  className="flex-1 accent-white h-1 bg-white/25 rounded-full cursor-pointer"
+                />
+
+                <button
+                  onClick={cycleRepeatMode}
+                  className={`p-1.5 rounded-full transition cursor-pointer ${
+                    repeatMode !== 'off' ? 'text-[#38a8ff]' : 'text-[#9ba0ae] hover:text-white'
+                  }`}
+                  aria-label="Lặp lại"
+                >
+                  {repeatMode === 'one' ? (
+                    <Repeat1 className="w-4 h-4" />
+                  ) : (
+                    <Repeat className="w-4 h-4" />
+                  )}
+                </button>
+              </div>
+
+              {/* Sleep Timer | Prev | Play/Pause | Next | Active Queue Toggle */}
+              <div className="flex items-center justify-between px-1">
+                <button
+                  onClick={() => setShowSleepMenu(true)}
+                  className={`relative p-2 rounded-xl transition cursor-pointer ${
+                    sleepMinutes > 0 ? 'text-[#38a8ff]' : 'text-[#c7cbd6] hover:text-white'
+                  }`}
+                  aria-label="Hẹn giờ tắt"
+                >
+                  <Moon className="w-5 h-5" />
+                  {sleepMinutes > 0 && (
+                    <span className="absolute -top-0.5 -right-1 px-1 rounded-full bg-[#1d9bf0] text-[9px] font-bold text-white">
+                      {sleepMinutes}p
+                    </span>
+                  )}
+                </button>
+
+                <button
+                  onClick={playPrev}
+                  className="p-2.5 rounded-full text-white hover:bg-white/10 active:scale-95 transition cursor-pointer"
+                  aria-label="Bài trước"
+                >
+                  <SkipBack className="w-6 h-6 fill-white" />
+                </button>
+
+                <button
+                  onClick={togglePlayPause}
+                  className="w-14 h-14 rounded-full border-2 border-white/85 hover:bg-white/10 flex items-center justify-center text-white active:scale-95 transition cursor-pointer"
+                  aria-label={isPlaying ? 'Tạm dừng' : 'Phát'}
+                >
+                  {isPlaying ? (
+                    <Pause className="w-6 h-6 fill-white" />
+                  ) : (
+                    <Play className="w-6 h-6 fill-white ml-0.5" />
+                  )}
+                </button>
+
+                <button
+                  onClick={handleSkipNext}
+                  className="p-2.5 rounded-full text-white hover:bg-white/10 active:scale-95 transition cursor-pointer"
+                  aria-label="Qua bài"
+                >
+                  <SkipForward className="w-6 h-6 fill-white" />
+                </button>
+
+                <button
+                  onClick={() => setAudioQueueOpen(false)}
+                  className="p-2 rounded-xl bg-white/[0.16] text-white border border-white/15 cursor-pointer"
+                  aria-label="Quay lại trình phát nhạc"
+                  title="Đóng danh sách phát"
+                >
+                  <ListMusic className="w-5 h-5" />
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* Pure Black OLED Battery-Saver Dim Screen Mode (double-tap anywhere to wake) */}
       {v && !playerMinimized && oledDimMode && (
