@@ -193,13 +193,65 @@ export async function fetchMyYouTubePlaylists(accessToken: string): Promise<Play
     if (!pageToken) break;
   }
 
-  return playlists;
+  // Refine playable counts for playlists with <= 50 raw items (filters out deleted/private videos
+  // so card badge matches the actual playable list inside!)
+  const enriched = await Promise.all(
+    playlists.map(async (pl) => {
+      const rawCount = parseInt(pl.videoCountText, 10) || 0;
+      if (rawCount === 0 || rawCount > 50) return pl;
+      try {
+        const qs = new URLSearchParams({
+          part: 'snippet,status',
+          playlistId: pl.id,
+          maxResults: '50',
+        });
+        const itemsRes = await googleApiFetch<any>(
+          `${YT_API_BASE}/playlistItems?${qs.toString()}`,
+          accessToken
+        );
+        const items = itemsRes.items || [];
+        let playable = 0;
+        let firstThumb = pl.thumbnail;
+        for (const it of items) {
+          const title = it.snippet?.title || '';
+          const priv = it.status?.privacyStatus;
+          if (
+            title === 'Deleted video' ||
+            title === 'Private video' ||
+            priv === 'privacyStatusUnspecified' ||
+            priv === 'private'
+          ) {
+            continue;
+          }
+          playable += 1;
+          if (!firstThumb) {
+            firstThumb = pickBestThumb(it.snippet?.thumbnails, it.snippet?.resourceId?.videoId);
+          }
+        }
+        return {
+          ...pl,
+          thumbnail: firstThumb || pl.thumbnail,
+          videoCountText: `${playable} video`,
+        };
+      } catch {
+        return pl;
+      }
+    })
+  );
+
+  return enriched;
 }
 
 export async function fetchYouTubePlaylistVideosAuthed(
   accessToken: string,
   playlistId: string
-): Promise<{ title: string; channelName: string; videos: VideoItem[]; privacyStatus?: string }> {
+): Promise<{
+  title: string;
+  channelName: string;
+  videos: VideoItem[];
+  unavailableCount: number;
+  privacyStatus?: string;
+}> {
   // 1. Fetch playlist metadata
   const metaData = await googleApiFetch<any>(
     `${YT_API_BASE}/playlists?part=snippet,status&id=${encodeURIComponent(playlistId)}`,
@@ -212,7 +264,7 @@ export async function fetchYouTubePlaylistVideosAuthed(
   let pageToken = '';
   for (let page = 0; page < 2; page++) {
     const qs = new URLSearchParams({
-      part: 'snippet,contentDetails',
+      part: 'snippet,contentDetails,status',
       playlistId,
       maxResults: '50',
     });
@@ -251,11 +303,21 @@ export async function fetchYouTubePlaylistVideosAuthed(
 
   const videos: VideoItem[] = [];
   const seen = new Set<string>();
+  let unavailableCount = 0;
   for (const it of rawItems) {
     const id = it.contentDetails?.videoId || it.snippet?.resourceId?.videoId;
     if (!id || seen.has(id)) continue;
     const title = it.snippet?.title || '';
-    if (title === 'Deleted video' || title === 'Private video') continue;
+    const priv = it.status?.privacyStatus;
+    if (
+      title === 'Deleted video' ||
+      title === 'Private video' ||
+      priv === 'privacyStatusUnspecified' ||
+      priv === 'private'
+    ) {
+      unavailableCount += 1;
+      continue;
+    }
     seen.add(id);
     const st = statsMap.get(id);
     videos.push({
@@ -278,6 +340,7 @@ export async function fetchYouTubePlaylistVideosAuthed(
     channelName: plMeta?.snippet?.channelTitle || 'YouTube của tôi',
     privacyStatus: plMeta?.status?.privacyStatus,
     videos,
+    unavailableCount,
   };
 }
 

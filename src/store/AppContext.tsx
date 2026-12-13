@@ -224,6 +224,7 @@ interface AppContextValue {
     initialVideo?: VideoItem
   ) => Promise<PlaylistItem | null>;
   addVideoToGooglePlaylist: (playlistId: string, video: VideoItem) => Promise<boolean>;
+  updateGooglePlaylistCount: (playlistId: string, playableCount: number) => void;
 
   // Settings & Data management
   settings: UserSettings;
@@ -721,6 +722,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     },
     [isGoogleTokenValid, googleAuth.accessToken, showToast]
   );
+
+  const updateGooglePlaylistCount = useCallback((playlistId: string, playableCount: number) => {
+    setGooglePlaylists((prev) =>
+      prev.map((pl) =>
+        pl.id === playlistId ? { ...pl, videoCountText: `${playableCount} video` } : pl
+      )
+    );
+  }, []);
 
   const addVideoToGooglePlaylist = useCallback(
     async (playlistId: string, video: VideoItem): Promise<boolean> => {
@@ -1280,6 +1289,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         syncYouTubeAccount,
         createGoogleYouTubePlaylist,
         addVideoToGooglePlaylist,
+        updateGooglePlaylistCount,
         settings,
         updateSettings,
         exportUserData,

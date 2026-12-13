@@ -33,6 +33,7 @@ export const PlaylistDetailView: React.FC<{
     googlePlaylists,
     googleAccessToken,
     isGoogleTokenValid,
+    updateGooglePlaylistCount,
     toggleVideoInPlaylist,
     playVideo,
     setShuffle,
@@ -42,6 +43,7 @@ export const PlaylistDetailView: React.FC<{
   } = useApp();
 
   const [ytDetail, setYtDetail] = useState<PlaylistDetail | null>(null);
+  const [unavailableCount, setUnavailableCount] = useState(0);
   const [loading, setLoading] = useState(!isCustom);
 
   const customPl = isCustom ? customPlaylists.find((p) => p.id === playlistId) : null;
@@ -59,6 +61,8 @@ export const PlaylistDetailView: React.FC<{
         try {
           const authed = await fetchYouTubePlaylistVideosAuthed(googleAccessToken, playlistId);
           if (!cancelled) {
+            setUnavailableCount(authed.unavailableCount || 0);
+            updateGooglePlaylistCount(playlistId, authed.videos.length);
             setYtDetail({
               id: playlistId,
               title: authed.title,
@@ -153,6 +157,7 @@ export const PlaylistDetailView: React.FC<{
           <h1 className="text-xl sm:text-2xl font-bold text-white leading-tight">{title}</h1>
           <p className="text-sm text-[#9ba0ae]">
             {subtitle} • {videos.length} video
+            {unavailableCount > 0 ? ` (${unavailableCount} video đã bị xóa/ẩn trên YouTube)` : ''}
           </p>
 
           <div className="flex flex-wrap items-center gap-2.5 pt-2">
