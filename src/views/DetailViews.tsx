@@ -5,13 +5,16 @@ import {
   BellRing,
   Bookmark,
   BookmarkCheck,
+  Check,
   ListMusic,
   Play,
+  Plus,
   Search,
   Shuffle,
   Trash2,
+  X,
 } from 'lucide-react';
-import { api } from '../api';
+import { api, extractYouTubeVideoId } from '../api';
 import {
   ChannelAvatar,
   CompactVideoRow,
@@ -34,17 +37,29 @@ export const PlaylistDetailView: React.FC<{
     googleAccessToken,
     isGoogleTokenValid,
     updateGooglePlaylistCount,
+    addVideoToGooglePlaylist,
     toggleVideoInPlaylist,
+    history,
+    likedVideos,
+    watchLater,
     playVideo,
     setShuffle,
     isSavedPlaylist,
     toggleSavePlaylist,
     settings,
+    showToast,
   } = useApp();
 
   const [ytDetail, setYtDetail] = useState<PlaylistDetail | null>(null);
   const [unavailableCount, setUnavailableCount] = useState(0);
   const [loading, setLoading] = useState(!isCustom);
+
+  const [addModalOpen, setAddModalOpen] = useState(false);
+  const [songQuery, setSongQuery] = useState('');
+  const [searchingSongs, setSearchingSongs] = useState(false);
+  const [songResults, setSongResults] = useState<VideoItem[]>([]);
+  const [addSourceTab, setAddSourceTab] = useState<'search' | 'history' | 'liked' | 'watchLater'>('history');
+  const [addingVideoId, setAddingVideoId] = useState<string | null>(null);
 
   const customPl = isCustom ? customPlaylists.find((p) => p.id === playlistId) : null;
   const isAccountPlaylist = !isCustom && googlePlaylists.some((p) => p.id === playlistId);
@@ -120,12 +135,68 @@ export const PlaylistDetailView: React.FC<{
   const videos: VideoItem[] = isCustom ? customPl?.videos || [] : ytDetail?.videos || [];
   const cover = videos[0]?.thumbnail || ytDetail?.thumbnail || '';
   const saved = !isCustom && isSavedPlaylist(playlistId);
+  const canAddSongs = Boolean(isCustom || (isAccountPlaylist && isGoogleTokenValid));
 
   const handlePlayAll = (doShuffle = false) => {
     if (videos.length === 0) return;
     setShuffle(doShuffle);
     const startIdx = doShuffle ? Math.floor(Math.random() * videos.length) : 0;
     playVideo(videos[startIdx], videos, startIdx);
+  };
+
+  const handleSearchSongs = async (e?: React.FormEvent) => {
+    e?.preventDefault();
+    const q = songQuery.trim();
+    if (!q) return;
+    setAddSourceTab('search');
+    setSearchingSongs(true);
+    try {
+      const directId = extractYouTubeVideoId(q);
+      if (directId) {
+        const vid = await api.getVideo(directId, settings.region);
+        setSongResults([vid]);
+      } else {
+        const res = await api.search(q, 'video', settings.region);
+        setSongResults(res.videos);
+      }
+    } catch {
+      showToast('Không tìm thấy bài hát / video phù hợp');
+    } finally {
+      setSearchingSongs(false);
+    }
+  };
+
+  const handleAddSongToThisPlaylist = async (song: VideoItem) => {
+    if (videos.some((item) => item.id === song.id)) {
+      showToast('Bài hát này đã có trong Playlist');
+      return;
+    }
+    if (isCustom) {
+      toggleVideoInPlaylist(playlistId, song);
+      return;
+    }
+    if (isAccountPlaylist && isGoogleTokenValid) {
+      setAddingVideoId(song.id);
+      const ok = await addVideoToGooglePlaylist(playlistId, song);
+      setAddingVideoId(null);
+      if (ok) {
+        setYtDetail((prev) => {
+          const prevVideos = prev?.videos || [];
+          if (prevVideos.some((x) => x.id === song.id)) return prev;
+          const nextVideos = [song, ...prevVideos];
+          updateGooglePlaylistCount(playlistId, nextVideos.length);
+          return {
+            id: playlistId,
+            title: prev?.title || title,
+            channelName: prev?.channelName || subtitle,
+            thumbnail: prev?.thumbnail || song.thumbnail,
+            videoCountText: `${nextVideos.length} video`,
+            channelId: '',
+            videos: nextVideos,
+          };
+        });
+      }
+    }
   };
 
   return (
@@ -179,6 +250,19 @@ export const PlaylistDetailView: React.FC<{
               <span>Trộn bài</span>
             </button>
 
+            {canAddSongs && (
+              <button
+                onClick={() => {
+                  setAddSourceTab(songResults.length > 0 ? 'search' : 'history');
+                  setAddModalOpen(true);
+                }}
+                className="flex items-center gap-2 px-4 py-2.5 rounded-full bg-white/[0.11] hover:bg-white/[0.18] border border-white/15 text-sm font-semibold text-white cursor-pointer active:scale-95 transition"
+              >
+                <Plus className="w-4 h-4 text-[#38a8ff]" />
+                <span>Thêm bài hát</span>
+              </button>
+            )}
+
             {!isCustom && ytDetail && (
               <button
                 onClick={() =>
@@ -224,9 +308,20 @@ export const PlaylistDetailView: React.FC<{
           ))}
         </div>
       ) : videos.length === 0 ? (
-        <p className="text-sm text-[#8e929f] text-center py-10">
-          Playlist này chưa có video nào. Hãy nhấn dấu ⋮ ở bất kỳ video nào để thêm vào!
-        </p>
+        <div className="text-center py-10 space-y-3">
+          <p className="text-sm text-[#8e929f]">
+            Playlist này chưa có video nào.
+          </p>
+          {canAddSongs && (
+            <button
+              onClick={() => setAddModalOpen(true)}
+              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-full pill-active-blue text-sm font-semibold text-white cursor-pointer"
+            >
+              <Plus className="w-4 h-4" />
+              <span>Thêm bài hát vào Playlist</span>
+            </button>
+          )}
+        </div>
       ) : (
         <div className="space-y-1">
           {videos.map((v, idx) => (
@@ -248,6 +343,177 @@ export const PlaylistDetailView: React.FC<{
               </div>
             </div>
           ))}
+        </div>
+      )}
+      {/* Add Songs to Playlist Modal */}
+      {addModalOpen && (
+        <div
+          onClick={() => setAddModalOpen(false)}
+          className="fixed inset-0 z-[65] bg-black/75 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full sm:max-w-lg max-h-[85vh] rounded-t-3xl sm:rounded-2xl bg-[#131622] border border-white/[0.1] flex flex-col overflow-hidden shadow-2xl pb-[env(safe-area-inset-bottom)]"
+          >
+            <div className="flex items-center justify-between px-4 py-3.5 border-b border-white/[0.07]">
+              <div className="min-w-0 pr-3">
+                <h3 className="text-base font-bold text-white truncate">Thêm bài hát vào Playlist</h3>
+                <p className="text-xs text-[#8e929f] truncate">{title}</p>
+              </div>
+              <button
+                onClick={() => setAddModalOpen(false)}
+                className="w-8 h-8 rounded-full hover:bg-white/10 flex items-center justify-center text-[#9ba0ae] cursor-pointer shrink-0"
+                aria-label="Đóng"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {/* Search Input */}
+            <form onSubmit={handleSearchSongs} className="px-4 pt-3 pb-2 flex gap-2">
+              <div className="flex-1 flex items-center gap-2 h-10 px-3 rounded-xl bg-white/[0.07] border border-white/15 focus-within:border-[#1d9bf0]">
+                <Search className="w-4 h-4 text-[#8e929f] shrink-0" />
+                <input
+                  type="text"
+                  autoFocus
+                  value={songQuery}
+                  onChange={(e) => setSongQuery(e.target.value)}
+                  placeholder="Tìm tên bài hát, ca sĩ hoặc dán link YouTube..."
+                  className="flex-1 min-w-0 bg-transparent text-sm text-white placeholder-[#7c8190] focus:outline-none"
+                />
+                {songQuery && (
+                  <button
+                    type="button"
+                    onClick={() => setSongQuery('')}
+                    className="text-[#8e929f] hover:text-white cursor-pointer"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                )}
+              </div>
+              <button
+                type="submit"
+                disabled={searchingSongs}
+                className="px-4 h-10 rounded-xl pill-active-blue text-xs font-semibold text-white disabled:opacity-60 cursor-pointer shrink-0"
+              >
+                {searchingSongs ? 'Tìm...' : 'Tìm'}
+              </button>
+            </form>
+
+            {/* Source Tabs */}
+            <div className="flex items-center gap-1.5 px-4 pb-2.5 overflow-x-auto no-scrollbar">
+              {[
+                ...(songResults.length > 0 || addSourceTab === 'search'
+                  ? [{ id: 'search' as const, label: `Tìm kiếm (${songResults.length})` }]
+                  : []),
+                { id: 'history' as const, label: `Đã xem (${history.length})` },
+                { id: 'liked' as const, label: `Đã thích (${likedVideos.length})` },
+                { id: 'watchLater' as const, label: `Xem sau (${watchLater.length})` },
+              ].map((t) => (
+                <button
+                  key={t.id}
+                  onClick={() => setAddSourceTab(t.id)}
+                  className={`shrink-0 px-3 py-1.5 rounded-full text-xs font-semibold transition cursor-pointer ${
+                    addSourceTab === t.id ? 'pill-active-blue text-white' : 'pill-glass text-[#c7cbd6]'
+                  }`}
+                >
+                  {t.label}
+                </button>
+              ))}
+            </div>
+
+            {/* Songs List */}
+            <div className="flex-1 overflow-y-auto px-4 pb-4 space-y-1.5">
+              {(() => {
+                if (searchingSongs && addSourceTab === 'search') {
+                  return Array.from({ length: 5 }).map((_, i) => (
+                    <div key={i} className="flex gap-3 p-2">
+                      <div className="w-24 aspect-video rounded-lg skeleton shrink-0" />
+                      <div className="flex-1 space-y-2 py-1">
+                        <div className="h-3.5 w-3/4 rounded skeleton" />
+                        <div className="h-3 w-1/2 rounded skeleton" />
+                      </div>
+                    </div>
+                  ));
+                }
+
+                const list: VideoItem[] =
+                  addSourceTab === 'search'
+                    ? songResults
+                    : addSourceTab === 'history'
+                    ? history.map((h) => h.video)
+                    : addSourceTab === 'liked'
+                    ? likedVideos
+                    : watchLater;
+
+                if (list.length === 0) {
+                  return (
+                    <p className="text-sm text-[#8e929f] text-center py-8">
+                      {addSourceTab === 'search'
+                        ? 'Nhập tên bài hát hoặc dán link YouTube để tìm kiếm.'
+                        : 'Danh sách này hiện đang trống.'}
+                    </p>
+                  );
+                }
+
+                return list.map((song) => {
+                  const alreadyIn = videos.some((item) => item.id === song.id);
+                  const isAdding = addingVideoId === song.id;
+                  return (
+                    <div
+                      key={song.id}
+                      className="flex items-center gap-3 p-2 rounded-xl hover:bg-white/[0.05] transition"
+                    >
+                      <div className="relative w-24 aspect-video rounded-lg overflow-hidden bg-[#181b28] shrink-0">
+                        <img
+                          src={song.thumbnail}
+                          alt={song.title}
+                          loading="lazy"
+                          className="w-full h-full object-cover"
+                        />
+                        {song.duration && (
+                          <span className="absolute bottom-1 right-1 px-1 py-0.5 rounded bg-black/80 text-[10px] font-semibold text-white">
+                            {song.duration}
+                          </span>
+                        )}
+                      </div>
+                      <div className="flex-1 min-w-0">
+                        <p className="text-[13px] font-semibold text-white line-clamp-2 leading-snug">
+                          {song.title}
+                        </p>
+                        <p className="text-[11.5px] text-[#8e929f] truncate mt-0.5">
+                          {song.channelName}
+                        </p>
+                      </div>
+                      <button
+                        disabled={alreadyIn || isAdding}
+                        onClick={() => handleAddSongToThisPlaylist(song)}
+                        className={`shrink-0 flex items-center gap-1 px-3 py-1.5 rounded-full text-xs font-semibold transition cursor-pointer ${
+                          alreadyIn
+                            ? 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/30 cursor-default'
+                            : 'pill-active-blue text-white active:scale-95 disabled:opacity-60'
+                        }`}
+                      >
+                        {isAdding ? (
+                          <span>Đang thêm...</span>
+                        ) : alreadyIn ? (
+                          <>
+                            <Check className="w-3.5 h-3.5" />
+                            <span>Đã có</span>
+                          </>
+                        ) : (
+                          <>
+                            <Plus className="w-3.5 h-3.5" />
+                            <span>Thêm</span>
+                          </>
+                        )}
+                      </button>
+                    </div>
+                  );
+                });
+              })()}
+            </div>
+          </div>
         </div>
       )}
     </div>

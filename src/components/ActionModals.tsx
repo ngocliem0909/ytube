@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Check,
   Clock,
@@ -47,7 +47,7 @@ export const VideoMenuModal: React.FC = () => {
   return (
     <div
       onClick={() => setMenuVideo(null)}
-      className="fixed inset-0 z-50 bg-black/65 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
+      className="fixed inset-0 z-[65] bg-black/65 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
     >
       <div
         onClick={(e) => e.stopPropagation()}
@@ -187,6 +187,13 @@ export const SaveToPlaylistModal: React.FC = () => {
   const [newName, setNewName] = useState('');
   const [creating, setCreating] = useState(false);
   const [savingYtId, setSavingYtId] = useState<string | null>(null);
+  const [addedYtIds, setAddedYtIds] = useState<string[]>([]);
+
+  useEffect(() => {
+    setAddedYtIds([]);
+    setSavingYtId(null);
+    setCreating(false);
+  }, [saveModalVideo?.id]);
 
   if (!saveModalVideo) return null;
 
@@ -207,7 +214,7 @@ export const SaveToPlaylistModal: React.FC = () => {
   return (
     <div
       onClick={() => setSaveModalVideo(null)}
-      className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
+      className="fixed inset-0 z-[65] bg-black/70 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
     >
       <div
         onClick={(e) => e.stopPropagation()}
@@ -249,26 +256,45 @@ export const SaveToPlaylistModal: React.FC = () => {
                 <Cloud className="w-3.5 h-3.5" />
                 Playlist tài khoản YouTube
               </p>
-              {googlePlaylists.map((pl) => (
-                <button
-                  key={pl.id}
-                  disabled={savingYtId === pl.id}
-                  onClick={async () => {
-                    setSavingYtId(pl.id);
-                    await addVideoToGooglePlaylist(pl.id, saveModalVideo);
-                    setSavingYtId(null);
-                  }}
-                  className="w-full flex items-center justify-between px-3 py-2.5 rounded-xl hover:bg-white/[0.06] cursor-pointer disabled:opacity-50"
-                >
-                  <div className="text-left min-w-0 pr-3">
-                    <p className="text-sm font-medium text-white truncate">{pl.title}</p>
-                    <p className="text-xs text-[#8e929f]">{pl.videoCountText}</p>
-                  </div>
-                  <span className="text-xs font-semibold text-[#38a8ff] shrink-0">
-                    {savingYtId === pl.id ? 'Đang lưu...' : '+ Thêm'}
-                  </span>
-                </button>
-              ))}
+              {googlePlaylists.map((pl) => {
+                const justAdded = addedYtIds.includes(pl.id);
+                return (
+                  <button
+                    key={pl.id}
+                    disabled={savingYtId === pl.id}
+                    onClick={async () => {
+                      setSavingYtId(pl.id);
+                      const ok = await addVideoToGooglePlaylist(pl.id, saveModalVideo);
+                      if (ok) {
+                        setAddedYtIds((prev) => (prev.includes(pl.id) ? prev : [...prev, pl.id]));
+                      }
+                      setSavingYtId(null);
+                    }}
+                    className="w-full flex items-center justify-between px-3 py-2.5 rounded-xl hover:bg-white/[0.06] cursor-pointer disabled:opacity-50"
+                  >
+                    <div className="text-left min-w-0 pr-3">
+                      <p className="text-sm font-medium text-white truncate">{pl.title}</p>
+                      <p className="text-xs text-[#8e929f]">{pl.videoCountText}</p>
+                    </div>
+                    <span
+                      className={`text-xs font-semibold shrink-0 flex items-center gap-1 ${
+                        justAdded ? 'text-emerald-400' : 'text-[#38a8ff]'
+                      }`}
+                    >
+                      {savingYtId === pl.id ? (
+                        'Đang lưu...'
+                      ) : justAdded ? (
+                        <>
+                          <Check className="w-3.5 h-3.5" />
+                          <span>Đã thêm</span>
+                        </>
+                      ) : (
+                        '+ Thêm'
+                      )}
+                    </span>
+                  </button>
+                );
+              })}
             </div>
           )}
 

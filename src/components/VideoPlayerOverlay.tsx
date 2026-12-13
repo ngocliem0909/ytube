@@ -1536,16 +1536,26 @@ export const VideoPlayerOverlay: React.FC = () => {
               Chế độ Nhạc nền
             </span>
 
-            <button
-              onClick={() => {
-                setAudioMode(false);
-                setPlayerMinimized(true);
-              }}
-              className="w-8 h-8 rounded-full bg-white/[0.1] hover:bg-white/[0.16] flex items-center justify-center text-white cursor-pointer"
-              aria-label="Thu nhỏ"
-            >
-              <ChevronDown className="w-4 h-4" />
-            </button>
+            <div className="flex items-center gap-1.5">
+              <button
+                onClick={() => setSaveModalVideo(v)}
+                className="w-8 h-8 rounded-full bg-white/[0.1] hover:bg-white/[0.16] flex items-center justify-center text-white cursor-pointer"
+                aria-label="Thêm bài hát vào Playlist"
+                title="Thêm bài hát vào Playlist"
+              >
+                <ListPlus className="w-4 h-4 text-[#38a8ff]" />
+              </button>
+              <button
+                onClick={() => {
+                  setAudioMode(false);
+                  setPlayerMinimized(true);
+                }}
+                className="w-8 h-8 rounded-full bg-white/[0.1] hover:bg-white/[0.16] flex items-center justify-center text-white cursor-pointer"
+                aria-label="Thu nhỏ"
+              >
+                <ChevronDown className="w-4 h-4" />
+              </button>
+            </div>
           </div>
 
           {/* Main Audio Player Body */}
@@ -1825,7 +1835,15 @@ export const VideoPlayerOverlay: React.FC = () => {
                     <span className="truncate">{v.channelName}</span>
                   </div>
                 </div>
-                {/* Animated Equalizer Bars */}
+                {/* Save Current Song to Playlist + Animated Equalizer Bars */}
+                <button
+                  onClick={() => setSaveModalVideo(v)}
+                  className="w-8 h-8 rounded-full bg-white/[0.1] hover:bg-white/[0.18] flex items-center justify-center text-[#38a8ff] cursor-pointer shrink-0"
+                  aria-label="Thêm bài hát vào Playlist"
+                  title="Thêm bài hát vào Playlist"
+                >
+                  <ListPlus className="w-4 h-4" />
+                </button>
                 <div className="flex items-end gap-[2.5px] h-4 px-1.5 shrink-0" aria-hidden="true">
                   <span
                     className={`w-[3px] h-full rounded-full bg-white ${
