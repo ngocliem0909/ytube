@@ -28,6 +28,27 @@ import {
 import { useApp } from '../store/AppContext';
 import { getOAuthRedirectUri } from '../utils/googleAuth';
 
+const GoogleGIcon: React.FC<{ className?: string }> = ({ className = 'w-4 h-4' }) => (
+  <svg viewBox="0 0 24 24" className={className} aria-hidden="true">
+    <path
+      fill="#4285F4"
+      d="M23.49 12.27c0-.79-.07-1.54-.2-2.27H12v4.51h6.47c-.29 1.48-1.14 2.73-2.4 3.58v3h3.86c2.26-2.09 3.56-5.17 3.56-8.82z"
+    />
+    <path
+      fill="#34A853"
+      d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.86-3c-1.08.72-2.45 1.16-4.07 1.16-3.13 0-5.78-2.11-6.73-4.96H1.29v3.09C3.26 21.3 7.31 24 12 24z"
+    />
+    <path
+      fill="#FBBC05"
+      d="M5.27 14.29c-.25-.72-.38-1.49-.38-2.29s.14-1.57.38-2.29V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.98-3.09z"
+    />
+    <path
+      fill="#EA4335"
+      d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.98 3.09c.95-2.85 3.6-4.96 6.73-4.96z"
+    />
+  </svg>
+);
+
 export const ProfileView: React.FC = () => {
   const {
     history,
@@ -50,6 +71,7 @@ export const ProfileView: React.FC = () => {
     googleUser,
     isGoogleTokenValid,
     syncingGoogle,
+    lastSyncedAt,
     effectiveGoogleClientId,
     signInWithGoogle,
     signOutGoogle,
@@ -214,7 +236,18 @@ export const ProfileView: React.FC = () => {
               </div>
             )}
 
-            {cloudAccount ? (
+            {googleUser ? (
+              <div className="space-y-0.5 mt-0.5">
+                <p className="text-xs text-[#9ba0ae] truncate">{googleUser.email}</p>
+                <p className="text-[11.5px] text-emerald-400 flex items-center gap-1">
+                  <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                  <span>
+                    Đã kết nối Google YouTube ({googlePlaylists.length} playlist
+                    {lastSyncedAt ? ` • Lúc ${formatSyncTime(lastSyncedAt)}` : ''})
+                  </span>
+                </p>
+              </div>
+            ) : cloudAccount ? (
               <div className="space-y-0.5 mt-0.5">
                 <p className="text-xs text-[#9ba0ae] truncate">{cloudAccount.email}</p>
                 <p className="text-[11.5px] text-emerald-400 flex items-center gap-1">
@@ -229,94 +262,139 @@ export const ProfileView: React.FC = () => {
               </div>
             ) : (
               <p className="text-xs text-[#8e929f] mt-1">
-                Đăng nhập nhanh bằng Email để đồng bộ Playlist trên mọi thiết bị — không cần cấu hình Google Cloud
+                Đăng nhập Google YouTube 1 chạm để đồng bộ toàn bộ Playlist, Video đã thích & Kênh đăng ký
               </p>
             )}
           </div>
         </div>
 
-        {/* Cloud Account Actions (Zero Setup!) */}
-        {cloudAccount ? (
-          <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-white/[0.07]">
-            <button
-              disabled={cloudSyncing}
-              onClick={syncCloudNow}
-              className="flex items-center gap-1.5 px-4 py-2 rounded-full pill-active-blue text-xs font-semibold text-white disabled:opacity-60 cursor-pointer active:scale-95 transition"
-            >
-              <RefreshCw className={`w-3.5 h-3.5 ${cloudSyncing ? 'animate-spin' : ''}`} />
-              <span>{cloudSyncing ? 'Đang đồng bộ...' : 'Đồng bộ ngay'}</span>
-            </button>
+        {/* Primary 1-Tap Google YouTube Login & Cloud Sync Actions */}
+        <div className="pt-2 border-t border-white/[0.07] space-y-3">
+          {googleUser ? (
+            <div className="flex flex-wrap items-center gap-2">
+              {isGoogleTokenValid ? (
+                <button
+                  disabled={syncingGoogle}
+                  onClick={() => syncYouTubeAccount()}
+                  className="flex items-center gap-1.5 px-4 py-2 rounded-full pill-active-blue text-xs font-semibold text-white disabled:opacity-60 cursor-pointer active:scale-95 transition"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${syncingGoogle ? 'animate-spin' : ''}`} />
+                  <span>{syncingGoogle ? 'Đang đồng bộ...' : 'Đồng bộ YouTube ngay'}</span>
+                </button>
+              ) : (
+                <button
+                  onClick={() => signInWithGoogle()}
+                  className="flex items-center gap-2 px-4 py-2 rounded-full bg-white text-[#11131b] text-xs font-bold hover:bg-white/95 cursor-pointer active:scale-95 transition"
+                >
+                  <GoogleGIcon className="w-4 h-4" />
+                  <span>Làm mới phiên Google</span>
+                </button>
+              )}
 
-            <button
-              onClick={logoutCloudAccount}
-              className="flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-white/[0.07] hover:bg-[#ee272b]/20 text-xs font-semibold text-[#c7cbd6] hover:text-[#ff7c80] cursor-pointer transition"
-            >
-              <LogOut className="w-3.5 h-3.5" />
-              <span>Đăng xuất</span>
-            </button>
-          </div>
-        ) : (
-          <div className="pt-2 border-t border-white/[0.07] space-y-3">
-            {!showCloudLogin ? (
               <button
-                onClick={() => setShowCloudLogin(true)}
-                className="flex items-center gap-2 px-4 py-2.5 rounded-full pill-active-blue text-[13.5px] font-semibold text-white shadow-lg shadow-[#1d9bf0]/25 active:scale-95 transition cursor-pointer"
+                onClick={signOutGoogle}
+                className="flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-white/[0.07] hover:bg-[#ee272b]/20 text-xs font-semibold text-[#c7cbd6] hover:text-[#ff7c80] cursor-pointer transition"
               >
-                <Cloud className="w-4 h-4" />
-                <span>Đăng nhập / Đồng bộ bằng Email</span>
+                <LogOut className="w-3.5 h-3.5" />
+                <span>Đăng xuất Google</span>
               </button>
-            ) : (
-              <form
-                onSubmit={handleCloudSubmit}
-                className="p-3.5 rounded-2xl bg-black/35 border border-[#1d9bf0]/35 space-y-2.5"
+            </div>
+          ) : (
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                onClick={() => signInWithGoogle()}
+                className="flex items-center gap-2.5 px-4 py-2.5 rounded-full bg-white hover:bg-white/95 text-[#11131b] text-[13.5px] font-bold shadow-lg shadow-black/25 active:scale-95 transition cursor-pointer"
               >
-                <p className="text-xs font-bold text-white">
-                  Đăng nhập hoặc tạo tài khoản đồng bộ ngay (tự động nhận diện email)
-                </p>
-                <div className="relative">
-                  <Mail className="w-4 h-4 text-[#7c8190] absolute left-3 top-1/2 -translate-y-1/2" />
-                  <input
-                    type="email"
-                    required
-                    autoFocus
-                    value={emailInput}
-                    onChange={(e) => setEmailInput(e.target.value)}
-                    placeholder="Email của bạn (VD: tenban@gmail.com)"
-                    className="w-full h-10 pl-9 pr-3 rounded-xl bg-white/[0.07] border border-white/15 text-sm text-white placeholder-[#7c8190] focus:outline-none focus:border-[#1d9bf0]"
-                  />
-                </div>
-                <div className="relative">
-                  <Lock className="w-4 h-4 text-[#7c8190] absolute left-3 top-1/2 -translate-y-1/2" />
-                  <input
-                    type="password"
-                    required
-                    minLength={4}
-                    value={passwordInput}
-                    onChange={(e) => setPasswordInput(e.target.value)}
-                    placeholder="Mật khẩu đồng bộ (tối thiểu 4 ký tự)"
-                    className="w-full h-10 pl-9 pr-3 rounded-xl bg-white/[0.07] border border-white/15 text-sm text-white placeholder-[#7c8190] focus:outline-none focus:border-[#1d9bf0]"
-                  />
-                </div>
-                <div className="flex justify-end gap-2 pt-1">
-                  <button
-                    type="button"
-                    onClick={() => setShowCloudLogin(false)}
-                    className="px-3.5 py-2 rounded-xl bg-white/[0.07] text-xs font-semibold text-[#c7cbd6] cursor-pointer"
-                  >
-                    Hủy
-                  </button>
-                  <button
-                    type="submit"
-                    disabled={cloudSyncing}
-                    className="px-4 py-2 rounded-xl pill-active-blue text-xs font-semibold text-white disabled:opacity-60 cursor-pointer"
-                  >
-                    {cloudSyncing ? 'Đang xử lý...' : 'Đăng nhập & Đồng bộ'}
-                  </button>
-                </div>
-              </form>
-            )}
-          </div>
-        )}
+                <GoogleGIcon className="w-4 h-4" />
+                <span>Đăng nhập bằng Google YouTube</span>
+              </button>
+
+              {!cloudAccount && !showCloudLogin && (
+                <button
+                  onClick={() => setShowCloudLogin(true)}
+                  className="flex items-center gap-1.5 px-3.5 py-2.5 rounded-full bg-white/[0.08] hover:bg-white/[0.14] text-xs font-semibold text-white active:scale-95 transition cursor-pointer"
+                >
+                  <Cloud className="w-3.5 h-3.5 text-[#38a8ff]" />
+                  <span>Đồng bộ Email</span>
+                </button>
+              )}
+            </div>
+          )}
+
+          {cloudAccount && (
+            <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-white/[0.05]">
+              <span className="text-[11.5px] text-[#8e929f] mr-auto">
+                YTube Cloud: <strong className="text-white/90">{cloudAccount.email}</strong>
+              </span>
+              <button
+                disabled={cloudSyncing}
+                onClick={syncCloudNow}
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white/[0.08] hover:bg-white/[0.15] text-xs font-semibold text-[#38a8ff] disabled:opacity-60 cursor-pointer"
+              >
+                <RefreshCw className={`w-3 h-3 ${cloudSyncing ? 'animate-spin' : ''}`} />
+                <span>Đồng bộ Cloud</span>
+              </button>
+              <button
+                onClick={logoutCloudAccount}
+                className="flex items-center gap-1 px-3 py-1.5 rounded-full bg-white/[0.06] hover:bg-[#ee272b]/20 text-xs font-semibold text-[#9ba0ae] hover:text-[#ff7c80] cursor-pointer"
+              >
+                <LogOut className="w-3 h-3" />
+                <span>Thoát</span>
+              </button>
+            </div>
+          )}
+
+          {!cloudAccount && showCloudLogin && (
+            <form
+              onSubmit={handleCloudSubmit}
+              className="p-3.5 rounded-2xl bg-black/35 border border-[#1d9bf0]/35 space-y-2.5"
+            >
+              <p className="text-xs font-bold text-white">
+                Đăng nhập hoặc tạo tài khoản đồng bộ đám mây bằng Email
+              </p>
+              <div className="relative">
+                <Mail className="w-4 h-4 text-[#7c8190] absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  type="email"
+                  required
+                  autoFocus
+                  value={emailInput}
+                  onChange={(e) => setEmailInput(e.target.value)}
+                  placeholder="Email của bạn (VD: tenban@gmail.com)"
+                  className="w-full h-10 pl-9 pr-3 rounded-xl bg-white/[0.07] border border-white/15 text-sm text-white placeholder-[#7c8190] focus:outline-none focus:border-[#1d9bf0]"
+                />
+              </div>
+              <div className="relative">
+                <Lock className="w-4 h-4 text-[#7c8190] absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  type="password"
+                  required
+                  minLength={4}
+                  value={passwordInput}
+                  onChange={(e) => setPasswordInput(e.target.value)}
+                  placeholder="Mật khẩu đồng bộ (tối thiểu 4 ký tự)"
+                  className="w-full h-10 pl-9 pr-3 rounded-xl bg-white/[0.07] border border-white/15 text-sm text-white placeholder-[#7c8190] focus:outline-none focus:border-[#1d9bf0]"
+                />
+              </div>
+              <div className="flex justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setShowCloudLogin(false)}
+                  className="px-3.5 py-2 rounded-xl bg-white/[0.07] text-xs font-semibold text-[#c7cbd6] cursor-pointer"
+                >
+                  Hủy
+                </button>
+                <button
+                  type="submit"
+                  disabled={cloudSyncing}
+                  className="px-4 py-2 rounded-xl pill-active-blue text-xs font-semibold text-white disabled:opacity-60 cursor-pointer"
+                >
+                  {cloudSyncing ? 'Đang xử lý...' : 'Đăng nhập & Đồng bộ'}
+                </button>
+              </div>
+            </form>
+          )}
+        </div>
       </div>
 
       {/* Zero-Setup YouTube Channel Handle Sync Card */}

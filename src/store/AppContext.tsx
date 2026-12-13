@@ -613,6 +613,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       accessToken: oauthResult.accessToken,
       expiresAt,
     }));
+    showToast('Đang đồng bộ Playlist & tài khoản YouTube...');
     syncYouTubeAccount(oauthResult.accessToken);
   }, []);
 

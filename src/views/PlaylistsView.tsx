@@ -38,6 +38,7 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({ featuredPlaylists 
     isGoogleTokenValid,
     googlePlaylists,
     syncingGoogle,
+    signInWithGoogle,
     syncYouTubeAccount,
     createPlaylist,
     createGoogleYouTubePlaylist,
@@ -352,22 +353,22 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({ featuredPlaylists 
         </section>
       ) : !linkedChannel && !cloudAccount ? (
         <button
-          onClick={() => setActiveTab('profile')}
+          onClick={() => signInWithGoogle()}
           className="w-full flex items-center justify-between gap-3 p-4 rounded-2xl bg-gradient-to-r from-[#1d9bf0]/15 via-[#171c2d] to-[#ee272b]/15 border border-[#1d9bf0]/30 text-left hover:border-[#1d9bf0]/60 transition cursor-pointer"
         >
           <div className="flex items-center gap-3 min-w-0">
-            <div className="w-10 h-10 rounded-full bg-white/10 flex items-center justify-center shrink-0">
-              <Cloud className="w-5 h-5 text-[#38a8ff]" />
+            <div className="w-10 h-10 rounded-full bg-white flex items-center justify-center shrink-0">
+              <Cloud className="w-5 h-5 text-[#1d9bf0]" />
             </div>
             <div className="min-w-0">
-              <p className="text-sm font-bold text-white">Đồng bộ Playlist đám mây & Kênh YouTube</p>
+              <p className="text-sm font-bold text-white">Đăng nhập Google YouTube 1 chạm</p>
               <p className="text-xs text-[#9ba0ae] mt-0.5">
-                Đăng nhập nhanh bằng Email hoặc liên kết @handle YouTube — không cần Google Cloud
+                Đồng bộ toàn bộ Playlist YouTube (kể cả Riêng tư), Video đã thích & Kênh đăng ký
               </p>
             </div>
           </div>
-          <span className="shrink-0 px-3 py-1.5 rounded-full pill-active-blue text-xs font-semibold text-white">
-            Mở ngay
+          <span className="shrink-0 px-3.5 py-1.5 rounded-full bg-white text-[#11131b] text-xs font-bold">
+            Đăng nhập
           </span>
         </button>
       ) : null}

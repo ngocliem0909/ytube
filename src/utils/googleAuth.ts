@@ -10,8 +10,11 @@ export const GOOGLE_OAUTH_SCOPES = [
   'https://www.googleapis.com/auth/youtube',
 ].join(' ');
 
+const BUILTIN_GOOGLE_CLIENT_ID =
+  '1005270572984-5v6icato6m19qu3fs8ur7umh9a3mfp6e.apps.googleusercontent.com';
+
 export function getDefaultGoogleClientId(): string {
-  return (import.meta.env.VITE_GOOGLE_CLIENT_ID || '').trim();
+  return (import.meta.env.VITE_GOOGLE_CLIENT_ID || BUILTIN_GOOGLE_CLIENT_ID).trim();
 }
 
 export function getOAuthRedirectUri(): string {
