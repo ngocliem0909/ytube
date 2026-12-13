@@ -6,6 +6,7 @@ import {
   Clock,
   ExternalLink,
   Gauge,
+  Headphones,
   Heart,
   ListMusic,
   ListPlus,
@@ -24,6 +25,15 @@ import {
 import { api } from '../api';
 import { useApp } from '../store/AppContext';
 import type { VideoDetail, VideoItem } from '../types';
+import {
+  bindMediaSessionHandlers,
+  pauseBackgroundKeepAlive,
+  startBackgroundKeepAlive,
+  stopBackgroundKeepAlive,
+  updateMediaSessionMetadata,
+  updateMediaSessionPlaybackState,
+  updateMediaSessionPosition,
+} from '../utils/backgroundAudio';
 import { ChannelAvatar, CompactVideoRow } from './VideoCard';
 
 declare global {
@@ -93,6 +103,7 @@ export const VideoPlayerOverlay: React.FC = () => {
     openChannel,
     showToast,
     settings,
+    updateSettings,
   } = useApp();
 
   const [detail, setDetail] = useState<VideoDetail | null>(null);
@@ -111,12 +122,18 @@ export const VideoPlayerOverlay: React.FC = () => {
   const playerRef = useRef<any>(null);
   const activeVideoRef = useRef<VideoItem | null>(activeVideo);
   const playNextRef = useRef(playNext);
+  const playPrevRef = useRef(playPrev);
   const autoplayRef = useRef(settings.autoplay);
+  const bgPlaybackRef = useRef(settings.backgroundPlayback);
   const recordRef = useRef(recordWatchProgress);
+  const shouldPlayRef = useRef(true);
+  const resumeAttemptsRef = useRef(0);
 
   activeVideoRef.current = activeVideo;
   playNextRef.current = playNext;
+  playPrevRef.current = playPrev;
   autoplayRef.current = settings.autoplay;
+  bgPlaybackRef.current = settings.backgroundPlayback;
   recordRef.current = recordWatchProgress;
 
   // Fetch full video details & related videos
@@ -198,25 +215,59 @@ export const VideoPlayerOverlay: React.FC = () => {
           rel: 0,
           modestbranding: 1,
           playsinline: 1,
+          enablejsapi: 1,
+          origin: window.location.origin,
           start: startSec,
         },
         events: {
           onReady: (e: any) => {
             try {
+              shouldPlayRef.current = true;
+              resumeAttemptsRef.current = 0;
               e.target.setPlaybackRate(playbackSpeed);
               e.target.playVideo();
+              if (bgPlaybackRef.current) startBackgroundKeepAlive();
             } catch {
               // ignore
             }
           },
           onStateChange: (e: any) => {
             // 1 = PLAYING, 2 = PAUSED, 0 = ENDED
-            if (e.data === 1) setIsPlaying(true);
-            else if (e.data === 2) setIsPlaying(false);
-            else if (e.data === 0) {
+            if (e.data === 1) {
+              setIsPlaying(true);
+              shouldPlayRef.current = true;
+              resumeAttemptsRef.current = 0;
+              updateMediaSessionPlaybackState('playing');
+              if (bgPlaybackRef.current) startBackgroundKeepAlive();
+            } else if (e.data === 2) {
+              // If the browser/YouTube auto-paused when app went to background, auto-resume!
+              if (document.hidden && bgPlaybackRef.current && shouldPlayRef.current && resumeAttemptsRef.current < 3) {
+                resumeAttemptsRef.current += 1;
+                setTimeout(() => {
+                  try {
+                    if (shouldPlayRef.current && bgPlaybackRef.current) {
+                      playerRef.current?.playVideo();
+                    }
+                  } catch {
+                    // ignore
+                  }
+                }, 220 * resumeAttemptsRef.current);
+                return;
+              }
               setIsPlaying(false);
+              if (!document.hidden) {
+                shouldPlayRef.current = false;
+              }
+              updateMediaSessionPlaybackState('paused');
+              pauseBackgroundKeepAlive();
+            } else if (e.data === 0) {
+              setIsPlaying(false);
+              updateMediaSessionPlaybackState('paused');
               if (autoplayRef.current) {
                 playNextRef.current();
+              } else {
+                shouldPlayRef.current = false;
+                pauseBackgroundKeepAlive();
               }
             }
           },
@@ -229,7 +280,100 @@ export const VideoPlayerOverlay: React.FC = () => {
     };
   }, [activeVideo?.id]);
 
-  // Periodically sync playback progress into Watch History
+  // Sync OS MediaSession metadata & Lock Screen / Control Center / AirPods handlers
+  useEffect(() => {
+    if (!activeVideo) {
+      updateMediaSessionMetadata(null);
+      stopBackgroundKeepAlive();
+      return;
+    }
+
+    updateMediaSessionMetadata(detail || activeVideo);
+
+    const unbind = bindMediaSessionHandlers({
+      onPlay: () => {
+        shouldPlayRef.current = true;
+        resumeAttemptsRef.current = 0;
+        if (bgPlaybackRef.current) startBackgroundKeepAlive();
+        try {
+          playerRef.current?.playVideo();
+        } catch {
+          // ignore
+        }
+        setIsPlaying(true);
+        updateMediaSessionPlaybackState('playing');
+      },
+      onPause: () => {
+        shouldPlayRef.current = false;
+        pauseBackgroundKeepAlive();
+        try {
+          playerRef.current?.pauseVideo();
+        } catch {
+          // ignore
+        }
+        setIsPlaying(false);
+        updateMediaSessionPlaybackState('paused');
+      },
+      onNext: () => {
+        shouldPlayRef.current = true;
+        playNextRef.current();
+      },
+      onPrev: () => {
+        shouldPlayRef.current = true;
+        playPrevRef.current();
+      },
+      onSeekTo: (secs) => {
+        try {
+          playerRef.current?.seekTo(secs, true);
+        } catch {
+          // ignore
+        }
+      },
+      onSeekOffset: (delta) => {
+        try {
+          const cur = playerRef.current?.getCurrentTime?.() || 0;
+          playerRef.current?.seekTo(Math.max(0, cur + delta), true);
+        } catch {
+          // ignore
+        }
+      },
+    });
+
+    return () => {
+      unbind();
+    };
+  }, [activeVideo?.id, detail?.title]);
+
+  // Keep playing when user switches apps or turns off screen (visibilitychange recovery)
+  useEffect(() => {
+    if (!activeVideo) return;
+
+    const handleVisibilityChange = () => {
+      if (document.hidden && bgPlaybackRef.current && shouldPlayRef.current) {
+        startBackgroundKeepAlive();
+        [150, 500, 1100].forEach((delay) => {
+          setTimeout(() => {
+            if (!shouldPlayRef.current || !bgPlaybackRef.current) return;
+            try {
+              const state = playerRef.current?.getPlayerState?.();
+              if (state !== 1 && state !== 3) {
+                playerRef.current?.playVideo();
+              }
+            } catch {
+              // ignore
+            }
+          }, delay);
+        });
+      }
+    };
+
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    return () => {
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+    };
+  }, [activeVideo?.id]);
+
+  // Periodically sync playback progress into Watch History & OS Lock Screen scrubber
   useEffect(() => {
     if (!activeVideo) return;
     const interval = setInterval(() => {
@@ -239,7 +383,10 @@ export const VideoPlayerOverlay: React.FC = () => {
         const cur = p.getCurrentTime() || 0;
         const dur = p.getDuration() || activeVideoRef.current?.durationSeconds || 0;
         setCurrentTime(cur);
-        if (dur > 0) setDuration(dur);
+        if (dur > 0) {
+          setDuration(dur);
+          updateMediaSessionPosition(cur, dur, playbackSpeed);
+        }
         if (cur > 3 && activeVideoRef.current) {
           recordRef.current(activeVideoRef.current, cur, dur);
         }
@@ -248,7 +395,7 @@ export const VideoPlayerOverlay: React.FC = () => {
       }
     }, 3000);
     return () => clearInterval(interval);
-  }, [activeVideo?.id]);
+  }, [activeVideo?.id, playbackSpeed]);
 
   // Sleep Timer countdown
   useEffect(() => {
@@ -290,8 +437,15 @@ export const VideoPlayerOverlay: React.FC = () => {
     const p = playerRef.current;
     if (!p) return;
     try {
-      if (isPlaying) p.pauseVideo();
-      else p.playVideo();
+      if (isPlaying) {
+        shouldPlayRef.current = false;
+        pauseBackgroundKeepAlive();
+        p.pauseVideo();
+      } else {
+        shouldPlayRef.current = true;
+        if (settings.backgroundPlayback) startBackgroundKeepAlive();
+        p.playVideo();
+      }
     } catch {
       // ignore
     }
@@ -517,6 +671,28 @@ export const VideoPlayerOverlay: React.FC = () => {
                   >
                     <ListPlus className="w-4 h-4" />
                     <span>Lưu Playlist</span>
+                  </button>
+
+                  <button
+                    onClick={() => {
+                      const next = !settings.backgroundPlayback;
+                      updateSettings({ backgroundPlayback: next });
+                      if (next && isPlaying) startBackgroundKeepAlive();
+                      else if (!next) pauseBackgroundKeepAlive();
+                      showToast(
+                        next
+                          ? 'Đã bật phát nhạc nền & điều khiển màn hình khóa'
+                          : 'Đã tắt chế độ phát nhạc nền'
+                      );
+                    }}
+                    className={`shrink-0 flex items-center gap-1.5 px-3.5 py-2 rounded-full text-[13px] font-medium transition cursor-pointer ${
+                      settings.backgroundPlayback
+                        ? 'bg-[#1d9bf0]/20 text-[#38a8ff] border border-[#1d9bf0]/40'
+                        : 'pill-glass text-white'
+                    }`}
+                  >
+                    <Headphones className="w-4 h-4" />
+                    <span>Nhạc nền</span>
                   </button>
 
                   <button

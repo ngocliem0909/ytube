@@ -84,6 +84,7 @@ export interface UserSettings {
   displayName: string;
   region: 'VN' | 'US';
   autoplay: boolean;
+  backgroundPlayback: boolean;
   defaultSpeed: number;
   youtubeApiKey: string;
 }

@@ -1,4 +1,9 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import {
+  startBackgroundKeepAlive,
+  stopBackgroundKeepAlive,
+  updateMediaSessionMetadata,
+} from '../utils/backgroundAudio';
 import type {
   CategorySlug,
   CustomPlaylist,
@@ -46,6 +51,7 @@ const DEFAULT_SETTINGS: UserSettings = {
   displayName: 'Người dùng YTube',
   region: 'VN',
   autoplay: true,
+  backgroundPlayback: true,
   defaultSpeed: 1,
   youtubeApiKey: '',
 };
@@ -286,6 +292,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const playVideo = useCallback(
     (video: VideoItem, newQueue?: VideoItem[], startIndex?: number) => {
+      if (settings.backgroundPlayback) {
+        startBackgroundKeepAlive();
+      }
+      updateMediaSessionMetadata(video);
       setActiveVideo(video);
       setPlayerMinimized(false);
       if (newQueue && newQueue.length > 0) {
@@ -321,7 +331,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         return [entry, ...prev.filter((h) => h.video.id !== video.id)].slice(0, 100);
       });
     },
-    []
+    [settings.backgroundPlayback]
   );
 
   const addToQueue = useCallback(
@@ -370,6 +380,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }, [queue, queueIndex]);
 
   const closePlayer = useCallback(() => {
+    stopBackgroundKeepAlive();
+    updateMediaSessionMetadata(null);
     setActiveVideo(null);
     setPlayerMinimized(false);
   }, []);

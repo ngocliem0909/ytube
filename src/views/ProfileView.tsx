@@ -4,6 +4,7 @@ import {
   Clock,
   Download,
   Globe,
+  Headphones,
   Heart,
   History,
   ListMusic,
@@ -191,6 +192,36 @@ export const ProfileView: React.FC = () => {
         </div>
 
         <div className="rounded-2xl bg-white/[0.035] border border-white/[0.07] divide-y divide-white/[0.06]">
+          {/* Background Playback */}
+          <div className="flex items-center justify-between px-4 py-3.5 gap-3">
+            <div className="flex items-center gap-3">
+              <Headphones className="w-4 h-4 text-[#38a8ff] shrink-0" />
+              <div>
+                <p className="text-sm font-medium text-white">Phát nhạc nền khi thoát app</p>
+                <p className="text-xs text-[#8e929f]">
+                  Giữ phiên âm thanh, tự tiếp tục phát & điều khiển trên màn hình khóa
+                </p>
+              </div>
+            </div>
+            <button
+              onClick={() => {
+                const next = !settings.backgroundPlayback;
+                updateSettings({ backgroundPlayback: next });
+                showToast(next ? 'Đã bật phát nhạc nền' : 'Đã tắt phát nhạc nền');
+              }}
+              className={`shrink-0 w-11 h-6 rounded-full transition-colors p-0.5 cursor-pointer ${
+                settings.backgroundPlayback ? 'bg-[#1d9bf0]' : 'bg-white/15'
+              }`}
+              aria-label="Bật tắt phát nhạc nền"
+            >
+              <span
+                className={`block w-5 h-5 rounded-full bg-white transition-transform ${
+                  settings.backgroundPlayback ? 'translate-x-5' : 'translate-x-0'
+                }`}
+              />
+            </button>
+          </div>
+
           {/* Autoplay */}
           <div className="flex items-center justify-between px-4 py-3.5">
             <div className="flex items-center gap-3">
