@@ -34,6 +34,7 @@ import {
   updateMediaSessionPlaybackState,
   updateMediaSessionPosition,
 } from '../utils/backgroundAudio';
+import { playerBridge } from '../utils/playerBridge';
 import { ChannelAvatar, CompactVideoRow } from './VideoCard';
 
 declare global {
@@ -128,6 +129,7 @@ export const VideoPlayerOverlay: React.FC = () => {
   const [showSleepMenu, setShowSleepMenu] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
+  const [needsTapToPlay, setNeedsTapToPlay] = useState(false);
   const [dragY, setDragY] = useState(0);
   const [isDragging, setIsDragging] = useState(false);
   const [controlsUnlocked, setControlsUnlocked] = useState(false);
@@ -158,7 +160,9 @@ export const VideoPlayerOverlay: React.FC = () => {
   const playerRef = useRef<any>(null);
   const playerReadyRef = useRef(false);
   const pendingLoadRef = useRef<{ videoId: string; startSeconds: number } | null>(null);
+  const lastSyncedLoadRef = useRef<{ videoId: string; at: number } | null>(null);
   const playKickTimersRef = useRef<number[]>([]);
+  const playbackSpeedRef = useRef(playbackSpeed);
   const activeVideoRef = useRef<VideoItem | null>(activeVideo);
   const playNextRef = useRef(playNext);
   const playPrevRef = useRef(playPrev);
@@ -174,6 +178,7 @@ export const VideoPlayerOverlay: React.FC = () => {
   autoplayRef.current = settings.autoplay;
   bgPlaybackRef.current = settings.backgroundPlayback;
   recordRef.current = recordWatchProgress;
+  playbackSpeedRef.current = playbackSpeed;
 
   // Fetch full video details & related videos
   useEffect(() => {
@@ -202,55 +207,23 @@ export const VideoPlayerOverlay: React.FC = () => {
     };
   }, [activeVideo?.id, settings.region]);
 
-  // Mount & manage YouTube IFrame Player API
+  // Pre-warm ONE persistent YT.Player on app startup & register synchronous bridge
+  // so the VERY FIRST video tap after page load/refresh calls loadVideoById()
+  // synchronously inside iOS Safari's user-gesture stack (zero black screen!).
   useEffect(() => {
+    let unmounted = false;
+
     const clearKickTimers = () => {
       playKickTimersRef.current.forEach((id) => window.clearTimeout(id));
       playKickTimersRef.current = [];
     };
 
-    clearKickTimers();
-
-    if (!activeVideo) {
-      playerReadyRef.current = false;
-      pendingLoadRef.current = null;
-      if (playerRef.current) {
-        try {
-          playerRef.current.destroy();
-        } catch {
-          // ignore
-        }
-        playerRef.current = null;
-      }
-      return;
-    }
-
-    // Priority 1: explicit timestamp from deep-link (?v=...&t=... handoff from Web App to Safari)
-    // Priority 2: resume from watch history if watched > 15s and not finished
-    const histEntry = history.find((h) => h.video.id === activeVideo.id);
-    const startSec =
-      pendingStartSeconds && pendingStartSeconds > 0
-        ? pendingStartSeconds
-        : histEntry &&
-          histEntry.progressSeconds > 15 &&
-          histEntry.durationSeconds > 60 &&
-          histEntry.progressSeconds < histEntry.durationSeconds - 20
-        ? Math.floor(histEntry.progressSeconds)
-        : 0;
-    if (pendingStartSeconds) {
-      clearPendingStartSeconds();
-    }
-
-    let cancelled = false;
-    shouldPlayRef.current = true;
-    resumeAttemptsRef.current = 0;
-
-    // Watchdog: if YouTube stays in UNSTARTED (-1) or CUED (5) on mobile Safari,
-    // gently kick playVideo(); if OS strictly requires tap, uncover native Play button.
     const scheduleAutoplayWatchdog = () => {
       clearKickTimers();
+      setNeedsTapToPlay(false);
+
       const t1 = window.setTimeout(() => {
-        if (cancelled || !shouldPlayRef.current || !playerReadyRef.current) return;
+        if (unmounted || !shouldPlayRef.current || !playerReadyRef.current) return;
         try {
           const st = playerRef.current?.getPlayerState?.();
           if (st === -1 || st === 5 || st === 2) {
@@ -262,7 +235,7 @@ export const VideoPlayerOverlay: React.FC = () => {
       }, 450);
 
       const t2 = window.setTimeout(() => {
-        if (cancelled || !shouldPlayRef.current || !playerReadyRef.current) return;
+        if (unmounted || !shouldPlayRef.current || !playerReadyRef.current) return;
         try {
           const st = playerRef.current?.getPlayerState?.();
           if (st === -1 || st === 5) {
@@ -274,109 +247,118 @@ export const VideoPlayerOverlay: React.FC = () => {
       }, 1050);
 
       const t3 = window.setTimeout(() => {
-        if (cancelled || !playerReadyRef.current) return;
+        if (unmounted || !playerReadyRef.current || !activeVideoRef.current) return;
         try {
           const st = playerRef.current?.getPlayerState?.();
-          // If still not playing or buffering, mark isPlaying=false so native Play button is uncovered
           if (st !== 1 && st !== 3) {
             setIsPlaying(false);
+            if (shouldPlayRef.current) {
+              setNeedsTapToPlay(true);
+            }
           }
         } catch {
           // ignore
         }
-      }, 1700);
+      }, 1750);
 
       playKickTimersRef.current = [t1, t2, t3];
     };
 
-    const initOrLoadPlayer = (YT: any) => {
-      if (cancelled || !YT?.Player) return;
+    const loadVideoSync = (videoId: string, startSeconds: number): boolean => {
+      shouldPlayRef.current = true;
+      resumeAttemptsRef.current = 0;
+      setNeedsTapToPlay(false);
+      lastSyncedLoadRef.current = { videoId, at: Date.now() };
 
-      // Case 1: Player exists & is ready -> switch video synchronously!
       if (playerRef.current && playerReadyRef.current && typeof playerRef.current.loadVideoById === 'function') {
         try {
           pendingLoadRef.current = null;
-          playerRef.current.loadVideoById({
-            videoId: activeVideo.id,
-            startSeconds: startSec,
-          });
+          playerRef.current.unMute?.();
+          playerRef.current.loadVideoById({ videoId, startSeconds });
           playerRef.current.playVideo();
           scheduleAutoplayWatchdog();
-          return;
+          return true;
         } catch {
-          // Fall through to recreate player cleanly if existing instance became stale
-          try {
-            playerRef.current.destroy();
-          } catch {
-            // ignore
-          }
-          playerRef.current = null;
-          playerReadyRef.current = false;
+          // fall through to pending
         }
       }
 
-      // Case 2: Player is currently booting (not yet fired onReady) -> queue latest video!
-      if (playerRef.current && !playerReadyRef.current) {
-        pendingLoadRef.current = { videoId: activeVideo.id, startSeconds: startSec };
-        return;
-      }
+      pendingLoadRef.current = { videoId, startSeconds };
+      return false;
+    };
 
-      // Case 3: Mount fresh YT.Player
-      if (!playerContainerRef.current) return;
+    const stopVideoSync = () => {
+      clearKickTimers();
+      shouldPlayRef.current = false;
+      pendingLoadRef.current = null;
+      lastSyncedLoadRef.current = null;
+      setIsPlaying(false);
+      setNeedsTapToPlay(false);
+      try {
+        playerRef.current?.stopVideo?.();
+      } catch {
+        // ignore
+      }
+    };
+
+    playerBridge.register(loadVideoSync, stopVideoSync);
+
+    const mountPersistentPlayer = (YT: any) => {
+      if (unmounted || !YT?.Player || playerRef.current || !playerContainerRef.current) return;
       playerContainerRef.current.innerHTML = '';
       const mountEl = document.createElement('div');
       playerContainerRef.current.appendChild(mountEl);
       playerReadyRef.current = false;
-      pendingLoadRef.current = null;
-      setIsPlaying(false);
 
       playerRef.current = new YT.Player(mountEl, {
         width: '100%',
         height: '100%',
-        videoId: activeVideo.id,
         playerVars: {
-          autoplay: 1,
+          autoplay: 0,
           rel: 0,
           modestbranding: 1,
           playsinline: 1,
           enablejsapi: 1,
           origin: window.location.origin,
-          start: startSec,
         },
         events: {
           onReady: (e: any) => {
+            if (unmounted) return;
             playerReadyRef.current = true;
             try {
-              e.target.setPlaybackRate(playbackSpeed);
+              e.target.setPlaybackRate(playbackSpeedRef.current);
               if (pendingLoadRef.current) {
                 const pending = pendingLoadRef.current;
                 pendingLoadRef.current = null;
+                e.target.unMute?.();
                 e.target.loadVideoById(pending);
+                e.target.playVideo();
+                scheduleAutoplayWatchdog();
               }
-              e.target.playVideo();
-              scheduleAutoplayWatchdog();
             } catch {
               // ignore
             }
           },
           onStateChange: (e: any) => {
+            if (unmounted) return;
             // -1 = UNSTARTED, 0 = ENDED, 1 = PLAYING, 2 = PAUSED, 3 = BUFFERING, 5 = CUED
             if (e.data === 1) {
               clearKickTimers();
               setIsPlaying(true);
+              setNeedsTapToPlay(false);
               shouldPlayRef.current = true;
               resumeAttemptsRef.current = 0;
               updateMediaSessionPlaybackState('playing');
               if (bgPlaybackRef.current) startBackgroundKeepAlive();
-            } else if (e.data === 5 && shouldPlayRef.current) {
-              // Video cued instead of autoplaying -> kick playback immediately
+            } else if (e.data === 3) {
+              setNeedsTapToPlay(false);
+            } else if (e.data === 5 && shouldPlayRef.current && activeVideoRef.current) {
               try {
                 e.target.playVideo();
               } catch {
                 // ignore
               }
             } else if (e.data === 2) {
-              // If the browser/YouTube auto-paused when app went to background, auto-resume!
               if (document.hidden && bgPlaybackRef.current && shouldPlayRef.current && resumeAttemptsRef.current < 3) {
                 resumeAttemptsRef.current += 1;
                 setTimeout(() => {
@@ -399,7 +381,7 @@ export const VideoPlayerOverlay: React.FC = () => {
             } else if (e.data === 0) {
               setIsPlaying(false);
               updateMediaSessionPlaybackState('paused');
-              if (autoplayRef.current) {
+              if (autoplayRef.current && activeVideoRef.current) {
                 playNextRef.current();
               } else {
                 shouldPlayRef.current = false;
@@ -411,17 +393,56 @@ export const VideoPlayerOverlay: React.FC = () => {
       });
     };
 
-    // Run synchronously when YT API is already preloaded (preserves iOS user-gesture token!)
     if (window.YT && window.YT.Player) {
-      initOrLoadPlayer(window.YT);
+      mountPersistentPlayer(window.YT);
     } else {
-      loadYouTubeIframeAPI().then((YT) => initOrLoadPlayer(YT));
+      loadYouTubeIframeAPI().then((YT) => mountPersistentPlayer(YT));
     }
 
     return () => {
-      cancelled = true;
+      unmounted = true;
       clearKickTimers();
+      playerBridge.unregister();
+      playerReadyRef.current = false;
+      if (playerRef.current) {
+        try {
+          playerRef.current.destroy();
+        } catch {
+          // ignore
+        }
+        playerRef.current = null;
+      }
     };
+  }, []);
+
+  // Fallback sync when activeVideo changes outside direct user click (e.g. URL ?v= deep-link)
+  useEffect(() => {
+    if (!activeVideo) {
+      playerBridge.stopSync();
+      return;
+    }
+
+    const recent = lastSyncedLoadRef.current;
+    if (recent && recent.videoId === activeVideo.id && Date.now() - recent.at < 1500) {
+      if (pendingStartSeconds) clearPendingStartSeconds();
+      return;
+    }
+
+    const histEntry = history.find((h) => h.video.id === activeVideo.id);
+    const startSec =
+      pendingStartSeconds && pendingStartSeconds > 0
+        ? pendingStartSeconds
+        : histEntry &&
+          histEntry.progressSeconds > 15 &&
+          histEntry.durationSeconds > 60 &&
+          histEntry.progressSeconds < histEntry.durationSeconds - 20
+        ? Math.floor(histEntry.progressSeconds)
+        : 0;
+    if (pendingStartSeconds) {
+      clearPendingStartSeconds();
+    }
+
+    playerBridge.loadAndPlaySync(activeVideo.id, startSec);
   }, [activeVideo?.id]);
 
   // Sync OS MediaSession metadata & Lock Screen / Control Center / AirPods handlers
@@ -556,18 +577,10 @@ export const VideoPlayerOverlay: React.FC = () => {
     return () => clearTimeout(timer);
   }, [sleepMinutes, showToast]);
 
-  // Clean up player on unmount
+  // Clean up unlock timer on unmount
   useEffect(() => {
     return () => {
       if (unlockTimerRef.current) window.clearTimeout(unlockTimerRef.current);
-      if (playerRef.current) {
-        try {
-          playerRef.current.destroy();
-        } catch {
-          // ignore
-        }
-        playerRef.current = null;
-      }
     };
   }, []);
 
@@ -671,12 +684,10 @@ export const VideoPlayerOverlay: React.FC = () => {
     };
   }, [activeVideo?.id, playerMinimized, controlsUnlocked, isPlaying, setPlayerMinimized]);
 
-  if (!activeVideo) return null;
-
-  const v = detail || activeVideo;
-  const liked = isLiked(v.id);
-  const inWatchLater = isWatchLater(v.id);
-  const subscribed = isSubscribed(v.channelId);
+  const v = activeVideo ? detail || activeVideo : null;
+  const liked = v ? isLiked(v.id) : false;
+  const inWatchLater = v ? isWatchLater(v.id) : false;
+  const subscribed = v ? isSubscribed(v.channelId) : false;
 
   const togglePlayPause = () => {
     const p = playerRef.current;
@@ -718,6 +729,7 @@ export const VideoPlayerOverlay: React.FC = () => {
   };
 
   const handleShare = async () => {
+    if (!v) return;
     const t = Math.floor(currentTime);
     const url = `https://www.youtube.com/watch?v=${v.id}${t > 5 ? `&t=${t}s` : ''}`;
     try {
@@ -843,9 +855,11 @@ export const VideoPlayerOverlay: React.FC = () => {
       (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1));
 
   const targetWebUrl =
-    typeof window !== 'undefined'
+    v && typeof window !== 'undefined'
       ? `${window.location.origin}/?v=${encodeURIComponent(v.id)}&t=${Math.max(0, Math.floor(currentTime))}&bg=1`
-      : `/?v=${encodeURIComponent(v.id)}&bg=1`;
+      : v
+      ? `/?v=${encodeURIComponent(v.id)}&bg=1`
+      : '/';
 
   // On iOS Standalone Web App, same-origin https:// links stay trapped inside Web.app!
   // Using x-safari-https:// breaks out directly into the real Safari app where PiP works.
@@ -872,14 +886,14 @@ export const VideoPlayerOverlay: React.FC = () => {
 
   return (
     <>
-      {/* Main Fullscreen / Modal Container — stays mounted even when minimized so YouTube playback NEVER drops! */}
+      {/* Persistent Player Container — ALWAYS mounted (off-screen when idle) so YT.Player is pre-warmed BEFORE the very first video click! */}
       <div
         ref={overlayScrollRef}
-        onTouchStart={handleContainerTouchStart}
-        onTouchMove={handleContainerTouchMove}
-        onTouchEnd={handleContainerTouchEnd}
+        onTouchStart={v ? handleContainerTouchStart : undefined}
+        onTouchMove={v ? handleContainerTouchMove : undefined}
+        onTouchEnd={v ? handleContainerTouchEnd : undefined}
         style={
-          !playerMinimized
+          v && !playerMinimized
             ? {
                 transform: dragY > 0 ? `translate3d(0, ${dragY}px, 0) scale(${dragScale})` : undefined,
                 borderRadius: dragRadius > 0 ? `${dragRadius}px` : undefined,
@@ -890,7 +904,9 @@ export const VideoPlayerOverlay: React.FC = () => {
             : undefined
         }
         className={
-          playerMinimized
+          !v
+            ? 'fixed -left-[9999px] top-0 w-[320px] h-[180px] opacity-0 pointer-events-none overflow-hidden'
+            : playerMinimized
             ? 'fixed bottom-[76px] lg:bottom-4 right-3 left-3 sm:left-auto sm:w-[390px] max-w-[calc(100vw-24px)] z-40 rounded-2xl bg-[#14161f]/95 backdrop-blur-2xl border border-white/[0.12] shadow-2xl shadow-black/70 overflow-hidden transition-all'
             : `fixed inset-0 w-full max-w-full z-50 bg-[#0b0c10] overflow-y-auto overflow-x-hidden overscroll-y-contain ${
                 isDragging ? 'will-change-transform' : ''
@@ -898,7 +914,7 @@ export const VideoPlayerOverlay: React.FC = () => {
         }
       >
         {/* Top bar when expanded (also draggable downward) */}
-        {!playerMinimized && (
+        {v && !playerMinimized && (
           <div className="sticky top-0 z-20 px-4 pt-[calc(env(safe-area-inset-top)+8px)] pb-2.5 bg-[#0b0c10]/92 backdrop-blur-xl border-b border-white/[0.06]">
             {/* Native iOS-style drag pill indicator */}
             <div className="flex justify-center mb-1.5 lg:hidden">
@@ -953,25 +969,53 @@ export const VideoPlayerOverlay: React.FC = () => {
         {/* Responsive Two-Column Layout on Desktop when expanded; Compact Horizontal Bar when minimized */}
         <div
           className={
-            playerMinimized
+            !v
+              ? 'w-full h-full'
+              : playerMinimized
               ? 'flex items-center gap-3 p-2 w-full min-w-0'
               : 'w-full max-w-7xl mx-auto lg:grid lg:grid-cols-12 lg:gap-6 lg:px-6 lg:py-5 pb-12 overflow-x-hidden'
           }
         >
           {/* Left Column: Video Frame + Metadata */}
-          <div className={playerMinimized ? 'w-28 shrink-0' : 'w-full min-w-0 lg:col-span-8'}>
+          <div className={!v ? 'w-full h-full' : playerMinimized ? 'w-28 shrink-0' : 'w-full min-w-0 lg:col-span-8'}>
             {/* Persistent IFrame Container */}
             <div
               className={`relative bg-black overflow-hidden ${
-                playerMinimized
+                !v
+                  ? 'w-full h-full'
+                  : playerMinimized
                   ? 'w-28 aspect-video rounded-lg'
                   : 'w-full aspect-video lg:rounded-2xl ring-1 ring-white/[0.08] shadow-2xl shadow-black/60'
               }`}
             >
               <div ref={playerContainerRef} className="w-full h-full" />
 
+              {/* Instant 1-tap recovery overlay if OS ever paused autoplay before iframe started */}
+              {v && !playerMinimized && needsTapToPlay && !isPlaying && (
+                <button
+                  onClick={() => {
+                    setNeedsTapToPlay(false);
+                    shouldPlayRef.current = true;
+                    try {
+                      playerRef.current?.unMute?.();
+                      playerRef.current?.playVideo?.();
+                    } catch {
+                      // ignore
+                    }
+                  }}
+                  className="absolute inset-0 z-20 flex flex-col items-center justify-center gap-2 bg-black/55 backdrop-blur-[2px] cursor-pointer"
+                >
+                  <div className="w-16 h-16 rounded-full bg-[#ee272b] shadow-2xl flex items-center justify-center active:scale-95 transition">
+                    <Play className="w-7 h-7 text-white fill-white ml-1" />
+                  </div>
+                  <span className="text-xs font-semibold text-white/90 bg-black/60 px-3 py-1 rounded-full">
+                    Chạm để phát
+                  </span>
+                </button>
+              )}
+
               {/* Mobile Swipe-Down Gesture Layer over main video area — only armed while playing so native Play button is never blocked if paused/unstarted */}
-              {!playerMinimized && !controlsUnlocked && isPlaying && (
+              {v && !playerMinimized && !controlsUnlocked && isPlaying && (
                 <div
                   ref={videoGestureRef}
                   className="lg:hidden absolute inset-x-0 top-0 bottom-11 z-10 touch-none"
@@ -988,7 +1032,7 @@ export const VideoPlayerOverlay: React.FC = () => {
             </div>
 
             {/* Expanded Video Metadata & Action Bar */}
-            {!playerMinimized && (
+            {v && !playerMinimized && (
               <div className="w-full min-w-0 px-4 lg:px-0 pt-4 space-y-4">
                 <div className="min-w-0">
                   <h1 className="text-[17px] sm:text-[20px] font-bold text-white leading-snug break-words">
@@ -1278,7 +1322,7 @@ export const VideoPlayerOverlay: React.FC = () => {
           </div>
 
           {/* Minimized Mini-Player Controls */}
-          {playerMinimized && (
+          {v && playerMinimized && (
             <div className="flex-1 min-w-0 flex items-center gap-2 pr-1">
               <div
                 onClick={() => setPlayerMinimized(false)}
@@ -1323,7 +1367,7 @@ export const VideoPlayerOverlay: React.FC = () => {
           )}
 
           {/* Right Column: Related Videos & Queue (Expanded only) */}
-          {!playerMinimized && (
+          {v && !playerMinimized && (
             <div className="w-full min-w-0 lg:col-span-4 px-4 lg:px-0 mt-6 lg:mt-0 space-y-3">
               <div className="flex items-center gap-2">
                 <button
@@ -1390,7 +1434,7 @@ export const VideoPlayerOverlay: React.FC = () => {
         </div>
 
         {/* Bottom blue progress line on Mini-Player */}
-        {playerMinimized && (
+        {v && playerMinimized && (
           <div className="h-[2.5px] w-full bg-white/10">
             <div
               className="h-full bg-[#1d9bf0] transition-all duration-500"

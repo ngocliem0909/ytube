@@ -3,6 +3,7 @@ import {
   stopBackgroundKeepAlive,
   updateMediaSessionMetadata,
 } from '../utils/backgroundAudio';
+import { playerBridge } from '../utils/playerBridge';
 import type {
   CategorySlug,
   CustomPlaylist,
@@ -299,7 +300,28 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const playVideo = useCallback(
     (video: VideoItem, newQueue?: VideoItem[], startIndex?: number, startAtSeconds?: number) => {
       updateMediaSessionMetadata(video);
-      setPendingStartSeconds(typeof startAtSeconds === 'number' && startAtSeconds > 0 ? Math.floor(startAtSeconds) : null);
+      const explicitStart =
+        typeof startAtSeconds === 'number' && startAtSeconds > 0
+          ? Math.floor(startAtSeconds)
+          : null;
+
+      // Compute startSeconds synchronously so we can fire YT.Player.loadVideoById
+      // directly inside this user tap event stack (crucial for iOS Safari autoplay!).
+      let startSec = explicitStart ?? 0;
+      if (explicitStart === null) {
+        const histEntry = history.find((h) => h.video.id === video.id);
+        if (
+          histEntry &&
+          histEntry.progressSeconds > 15 &&
+          histEntry.durationSeconds > 60 &&
+          histEntry.progressSeconds < histEntry.durationSeconds - 20
+        ) {
+          startSec = Math.floor(histEntry.progressSeconds);
+        }
+      }
+
+      playerBridge.loadAndPlaySync(video.id, startSec);
+      setPendingStartSeconds(explicitStart);
       setActiveVideo(video);
       setPlayerMinimized(false);
       if (newQueue && newQueue.length > 0) {
@@ -335,7 +357,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         return [entry, ...prev.filter((h) => h.video.id !== video.id)].slice(0, 100);
       });
     },
-    []
+    [history]
   );
 
   const addToQueue = useCallback(
@@ -370,6 +392,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setQueueIndex(nextIdx);
     const nextVid = queue[nextIdx];
     if (nextVid) {
+      playerBridge.loadAndPlaySync(nextVid.id, 0);
       setActiveVideo(nextVid);
       recordWatchProgress(nextVid, 5, nextVid.durationSeconds || 300);
     }
@@ -380,10 +403,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const prevIdx = queueIndex > 0 ? queueIndex - 1 : queue.length - 1;
     setQueueIndex(prevIdx);
     const prevVid = queue[prevIdx];
-    if (prevVid) setActiveVideo(prevVid);
+    if (prevVid) {
+      playerBridge.loadAndPlaySync(prevVid.id, 0);
+      setActiveVideo(prevVid);
+    }
   }, [queue, queueIndex]);
 
   const closePlayer = useCallback(() => {
+    playerBridge.stopSync();
     stopBackgroundKeepAlive();
     updateMediaSessionMetadata(null);
     setActiveVideo(null);
