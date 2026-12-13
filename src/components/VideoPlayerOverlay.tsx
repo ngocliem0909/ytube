@@ -1212,16 +1212,19 @@ export const VideoPlayerOverlay: React.FC = () => {
 
                 {/* Quick Action Pills */}
                 <div className="w-full max-w-full flex items-center gap-2 overflow-x-auto no-scrollbar pb-1">
-                  {isStandalonePwa && (
-                    <a
-                      href={safariBackgroundUrl}
-                      onClick={handleOpenSafariBackground}
-                      className="lg:hidden shrink-0 flex items-center gap-1.5 px-3.5 py-2 rounded-full pill-active-blue text-[13px] font-semibold text-white transition active:scale-95"
-                    >
-                      <Compass className="w-4 h-4" />
-                      <span>Phát nền (Safari)</span>
-                    </a>
-                  )}
+                  <button
+                    onClick={() => {
+                      if (!settings.backgroundPlayback) {
+                        updateSettings({ backgroundPlayback: true });
+                      }
+                      if (isPlaying) startBackgroundKeepAlive();
+                      setAudioMode(true);
+                    }}
+                    className="shrink-0 flex items-center gap-1.5 px-3.5 py-2 rounded-full pill-active-blue text-[13px] font-semibold text-white transition active:scale-95 cursor-pointer"
+                  >
+                    <Headphones className="w-4 h-4" />
+                    <span>Nhạc nền</span>
+                  </button>
 
                   <button
                     onClick={() => toggleLike(v)}
@@ -1253,24 +1256,6 @@ export const VideoPlayerOverlay: React.FC = () => {
                   >
                     <ListPlus className="w-4 h-4" />
                     <span>Lưu Playlist</span>
-                  </button>
-
-                  <button
-                    onClick={() => {
-                      if (!settings.backgroundPlayback) {
-                        updateSettings({ backgroundPlayback: true });
-                      }
-                      if (isPlaying) startBackgroundKeepAlive();
-                      setAudioMode(true);
-                    }}
-                    className={`shrink-0 flex items-center gap-1.5 px-3.5 py-2 rounded-full text-[13px] font-medium transition cursor-pointer ${
-                      audioMode || settings.backgroundPlayback
-                        ? 'bg-[#1d9bf0]/20 text-[#38a8ff] border border-[#1d9bf0]/40'
-                        : 'pill-glass text-white'
-                    }`}
-                  >
-                    <Headphones className="w-4 h-4" />
-                    <span>Nhạc nền</span>
                   </button>
 
                   <button
