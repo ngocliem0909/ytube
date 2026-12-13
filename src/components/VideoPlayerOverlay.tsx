@@ -367,7 +367,7 @@ export const VideoPlayerOverlay: React.FC = () => {
       >
         {/* Top bar when expanded */}
         {!playerMinimized && (
-          <div className="sticky top-0 z-20 flex items-center justify-between px-4 h-13 bg-[#0b0c10]/90 backdrop-blur-xl border-b border-white/[0.06]">
+          <div className="sticky top-0 z-20 flex items-center justify-between px-4 min-h-13 pt-[env(safe-area-inset-top)] bg-[#0b0c10]/90 backdrop-blur-xl border-b border-white/[0.06]">
             <button
               onClick={() => setPlayerMinimized(true)}
               className="flex items-center gap-2 px-3 py-1.5 rounded-full bg-white/[0.07] hover:bg-white/[0.13] text-sm font-medium text-white transition cursor-pointer"
