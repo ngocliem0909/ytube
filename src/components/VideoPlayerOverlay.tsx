@@ -838,12 +838,24 @@ export const VideoPlayerOverlay: React.FC = () => {
     (window.matchMedia?.('(display-mode: standalone)').matches ||
       (window.navigator as any)?.standalone === true);
 
-  const safariBackgroundUrl =
+  const isIOS =
+    typeof navigator !== 'undefined' &&
+    (/iPad|iPhone|iPod/i.test(navigator.userAgent) ||
+      (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1));
+
+  const targetWebUrl =
     typeof window !== 'undefined'
       ? `${window.location.origin}/?v=${encodeURIComponent(v.id)}&t=${Math.max(0, Math.floor(currentTime))}&bg=1`
       : `/?v=${encodeURIComponent(v.id)}&bg=1`;
 
-  const handleOpenSafariBackground = () => {
+  // On iOS Standalone Web App, same-origin https:// links stay trapped inside Web.app!
+  // Using x-safari-https:// breaks out directly into the real Safari app where PiP works.
+  const safariBackgroundUrl =
+    isIOS && targetWebUrl.startsWith('https://')
+      ? `x-safari-${targetWebUrl}`
+      : targetWebUrl;
+
+  const handleOpenSafariBackground = (e: React.MouseEvent<HTMLAnchorElement>) => {
     shouldPlayRef.current = false;
     pauseBackgroundKeepAlive();
     try {
@@ -852,7 +864,11 @@ export const VideoPlayerOverlay: React.FC = () => {
       // ignore
     }
     setIsPlaying(false);
-    showToast('Đang chuyển sang Safari đúng thời điểm hiện tại...');
+    if (isIOS && safariBackgroundUrl.startsWith('x-safari-')) {
+      e.preventDefault();
+      window.location.href = safariBackgroundUrl;
+    }
+    showToast('Đang mở trong ứng dụng Safari...');
   };
 
   return (
@@ -907,13 +923,11 @@ export const VideoPlayerOverlay: React.FC = () => {
                 {isStandalonePwa && (
                   <a
                     href={safariBackgroundUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
                     onClick={handleOpenSafariBackground}
                     className="flex items-center gap-1.5 px-3 py-1.5 rounded-full pill-active-blue text-xs font-semibold text-white transition active:scale-95"
                   >
                     <Compass className="w-3.5 h-3.5" />
-                    <span>Phát nền (Safari)</span>
+                    <span>Mở Safari (PiP)</span>
                   </a>
                 )}
                 <a
@@ -1039,16 +1053,16 @@ export const VideoPlayerOverlay: React.FC = () => {
 
                 {/* Quick Action Pills */}
                 <div className="w-full max-w-full flex items-center gap-2 overflow-x-auto no-scrollbar pb-1">
-                  <a
-                    href={safariBackgroundUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    onClick={handleOpenSafariBackground}
-                    className="lg:hidden shrink-0 flex items-center gap-1.5 px-3.5 py-2 rounded-full pill-active-blue text-[13px] font-semibold text-white transition active:scale-95"
-                  >
-                    <Compass className="w-4 h-4" />
-                    <span>Phát nền (Safari)</span>
-                  </a>
+                  {isStandalonePwa && (
+                    <a
+                      href={safariBackgroundUrl}
+                      onClick={handleOpenSafariBackground}
+                      className="lg:hidden shrink-0 flex items-center gap-1.5 px-3.5 py-2 rounded-full pill-active-blue text-[13px] font-semibold text-white transition active:scale-95"
+                    >
+                      <Compass className="w-4 h-4" />
+                      <span>Phát nền (Safari)</span>
+                    </a>
+                  )}
 
                   <button
                     onClick={() => toggleLike(v)}
