@@ -11,7 +11,6 @@ import {
   Heart,
   ListMusic,
   ListPlus,
-  Maximize2,
   Moon,
   Pause,
   Play,
@@ -1296,11 +1295,22 @@ export const VideoPlayerOverlay: React.FC = () => {
                 {isPlaying ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4 ml-0.5" />}
               </button>
               <button
-                onClick={() => setPlayerMinimized(false)}
-                className="w-8 h-8 rounded-full hover:bg-white/10 flex items-center justify-center text-[#9ba0ae] hover:text-white cursor-pointer"
-                aria-label="Mở rộng"
+                onClick={() => {
+                  const hasNextInQueue = queue.length > 1 && (queueIndex + 1 < queue.length || shuffle || repeatMode !== 'off');
+                  if (hasNextInQueue) {
+                    playNext();
+                  } else if (detail?.related && detail.related.length > 0) {
+                    playVideo(detail.related[0], detail.related, 0);
+                    setPlayerMinimized(true);
+                  } else {
+                    playNext();
+                  }
+                }}
+                className="w-8 h-8 rounded-full hover:bg-white/10 flex items-center justify-center text-white/85 hover:text-white active:scale-95 transition cursor-pointer"
+                aria-label="Qua bài"
+                title="Qua bài"
               >
-                <Maximize2 className="w-4 h-4" />
+                <SkipForward className="w-4 h-4" />
               </button>
               <button
                 onClick={closePlayer}
