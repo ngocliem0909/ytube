@@ -33,29 +33,31 @@
   }
 }
 
-/* Hide scrollbars for horizontal shelves while preserving smooth scroll */
-.no-scrollbar::-webkit-scrollbar {
-  display: none;
-}
-.no-scrollbar {
+/* Hide scrollbars everywhere while preserving smooth touch & wheel scrolling */
+*,
+html,
+body {
   -ms-overflow-style: none;
   scrollbar-width: none;
 }
 
-/* Custom sleek dark scrollbar for desktop */
-::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
-}
-::-webkit-scrollbar-track {
+*::-webkit-scrollbar,
+html::-webkit-scrollbar,
+body::-webkit-scrollbar {
+  display: none;
+  width: 0;
+  height: 0;
   background: transparent;
 }
-::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.14);
-  border-radius: 9999px;
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+  width: 0;
+  height: 0;
 }
-::-webkit-scrollbar-thumb:hover {
-  background: rgba(255, 255, 255, 0.25);
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
 }
 
 /* Liquid-glass glossy blue active pill matching the screenshot */
