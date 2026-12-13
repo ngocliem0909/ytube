@@ -2,17 +2,14 @@ import React, { useRef, useState } from 'react';
 import {
   AtSign,
   CheckCircle2,
-  ChevronDown,
   ChevronRight,
   Clock,
   Cloud,
-  Copy,
   Download,
   Globe,
   Headphones,
   Heart,
   History,
-  KeyRound,
   ListMusic,
   Lock,
   LogOut,
@@ -26,7 +23,6 @@ import {
   User,
 } from 'lucide-react';
 import { useApp } from '../store/AppContext';
-import { getOAuthRedirectUri } from '../utils/googleAuth';
 
 const GoogleGIcon: React.FC<{ className?: string }> = ({ className = 'w-4 h-4' }) => (
   <svg viewBox="0 0 24 24" className={className} aria-hidden="true">
@@ -73,7 +69,6 @@ export const ProfileView: React.FC = () => {
     syncingGoogle,
     googleSyncError,
     lastSyncedAt,
-    effectiveGoogleClientId,
     signInWithGoogle,
     signOutGoogle,
     syncYouTubeAccount,
@@ -100,12 +95,7 @@ export const ProfileView: React.FC = () => {
   const [showHandleForm, setShowHandleForm] = useState(false);
   const [handleInput, setHandleInput] = useState(linkedChannel?.handle || '');
 
-  // Optional Advanced Google OAuth (for Private YouTube playlists)
-  const [showAdvancedOAuth, setShowAdvancedOAuth] = useState(false);
-  const [clientIdDraft, setClientIdDraft] = useState(settings.googleClientId || effectiveGoogleClientId);
-
   const fileInputRef = useRef<HTMLInputElement | null>(null);
-  const redirectUri = getOAuthRedirectUri();
 
   const avatarSrc = googleUser?.picture || linkedChannel?.avatar || '';
   const displayName = googleUser?.name || cloudAccount?.displayName || linkedChannel?.name || settings.displayName;
@@ -126,22 +116,6 @@ export const ProfileView: React.FC = () => {
     if (ok) {
       setShowHandleForm(false);
     }
-  };
-
-  const handleSaveClientAndLogin = (e: React.FormEvent) => {
-    e.preventDefault();
-    const trimmed = clientIdDraft.trim();
-    if (!trimmed) {
-      showToast('Vui lòng dán Google OAuth Client ID');
-      return;
-    }
-    updateSettings({ googleClientId: trimmed });
-    signInWithGoogle(trimmed);
-  };
-
-  const handleCopyRedirectUri = async () => {
-    await navigator.clipboard.writeText(redirectUri).catch(() => {});
-    showToast(`Đã sao chép: ${redirectUri}`);
   };
 
   const handleExport = () => {
@@ -659,91 +633,6 @@ export const ProfileView: React.FC = () => {
                 </button>
               ))}
             </div>
-          </div>
-
-          {/* Optional Advanced Google OAuth (for Private YouTube Playlists) */}
-          <div className="px-4 py-3.5 space-y-3">
-            <button
-              onClick={() => setShowAdvancedOAuth((s) => !s)}
-              className="w-full flex items-center justify-between text-left cursor-pointer"
-            >
-              <div className="flex items-center gap-3">
-                <KeyRound className="w-4 h-4 text-[#8e929f]" />
-                <div>
-                  <p className="text-sm font-medium text-white">
-                    Google OAuth nâng cao (Playlist Riêng tư)
-                  </p>
-                  <p className="text-xs text-[#8e929f]">
-                    {googleUser
-                      ? `Đã kết nối: ${googleUser.email}`
-                      : 'Tùy chọn — chỉ cần nếu muốn đọc Playlist đặt ở chế độ Riêng tư'}
-                  </p>
-                </div>
-              </div>
-              <ChevronDown
-                className={`w-4 h-4 text-[#6e7382] transition-transform ${
-                  showAdvancedOAuth ? 'rotate-180' : ''
-                }`}
-              />
-            </button>
-
-            {showAdvancedOAuth && (
-              <div className="p-3 rounded-2xl bg-black/30 border border-white/[0.08] space-y-2.5">
-                {googleUser ? (
-                  <div className="flex flex-wrap items-center gap-2">
-                    {isGoogleTokenValid ? (
-                      <button
-                        disabled={syncingGoogle}
-                        onClick={() => syncYouTubeAccount()}
-                        className="px-3.5 py-1.5 rounded-full pill-active-blue text-xs font-semibold text-white cursor-pointer"
-                      >
-                        {syncingGoogle ? 'Đang đồng bộ...' : 'Đồng bộ Google YouTube'}
-                      </button>
-                    ) : (
-                      <button
-                        onClick={() => signInWithGoogle()}
-                        className="px-3.5 py-1.5 rounded-full bg-white text-[#11131b] text-xs font-bold cursor-pointer"
-                      >
-                        Làm mới phiên Google
-                      </button>
-                    )}
-                    <button
-                      onClick={signOutGoogle}
-                      className="px-3.5 py-1.5 rounded-full bg-white/10 text-xs font-semibold text-[#ff7c80] cursor-pointer"
-                    >
-                      Ngắt kết nối Google
-                    </button>
-                  </div>
-                ) : (
-                  <form onSubmit={handleSaveClientAndLogin} className="space-y-2">
-                    <div className="flex items-center gap-2 px-2.5 py-1.5 rounded-lg bg-white/[0.05] border border-white/10">
-                      <code className="flex-1 text-[11px] text-[#38a8ff] truncate">{redirectUri}</code>
-                      <button
-                        type="button"
-                        onClick={handleCopyRedirectUri}
-                        className="shrink-0 flex items-center gap-1 px-2 py-0.5 rounded bg-white/10 text-[11px] text-white cursor-pointer"
-                      >
-                        <Copy className="w-3 h-3" />
-                        Chép URI
-                      </button>
-                    </div>
-                    <input
-                      type="text"
-                      value={clientIdDraft}
-                      onChange={(e) => setClientIdDraft(e.target.value)}
-                      placeholder="Google OAuth Client ID (xxxx.apps.googleusercontent.com)"
-                      className="w-full h-9 px-3 rounded-xl bg-white/[0.07] border border-white/15 text-xs text-white placeholder-[#7c8190] focus:outline-none focus:border-[#1d9bf0]"
-                    />
-                    <button
-                      type="submit"
-                      className="px-4 py-1.5 rounded-xl pill-active-blue text-xs font-semibold text-white cursor-pointer"
-                    >
-                      Lưu & Đăng nhập Google
-                    </button>
-                  </form>
-                )}
-              </div>
-            )}
           </div>
 
           {/* Backup / Restore */}
