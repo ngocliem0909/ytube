@@ -22,7 +22,10 @@ export function getOAuthRedirectUri(): string {
   return `${window.location.origin}/`;
 }
 
-export function startGoogleOAuthRedirect(clientId: string): void {
+export function startGoogleOAuthRedirect(
+  clientId: string,
+  options?: { loginHint?: string; forceAccountSelect?: boolean }
+): void {
   const cleanId = clientId.trim();
   if (!cleanId) throw new Error('Chưa nhập Google OAuth Client ID');
 
@@ -39,11 +42,104 @@ export function startGoogleOAuthRedirect(clientId: string): void {
     response_type: 'token',
     scope: GOOGLE_OAUTH_SCOPES,
     include_granted_scopes: 'true',
-    prompt: 'consent select_account',
     state,
   });
 
+  const hint = (options?.loginHint || '').trim();
+  if (hint && !options?.forceAccountSelect) {
+    params.set('login_hint', hint);
+  } else {
+    params.set('prompt', 'select_account');
+  }
+
   window.location.href = `https://accounts.google.com/o/oauth2/v2/auth?${params.toString()}`;
+}
+
+export function trySilentGoogleRefresh(
+  clientId: string,
+  loginHint?: string
+): Promise<{ accessToken: string; expiresIn: number } | null> {
+  if (typeof window === 'undefined' || typeof document === 'undefined') {
+    return Promise.resolve(null);
+  }
+  const cleanId = clientId.trim();
+  if (!cleanId) return Promise.resolve(null);
+
+  return new Promise((resolve) => {
+    let settled = false;
+    const iframe = document.createElement('iframe');
+    iframe.style.cssText =
+      'position:fixed;width:1px;height:1px;opacity:0;pointer-events:none;left:-9999px;top:0;';
+    iframe.setAttribute('aria-hidden', 'true');
+
+    const cleanup = () => {
+      window.removeEventListener('message', onMessage);
+      try {
+        iframe.remove();
+      } catch {
+        // ignore
+      }
+    };
+
+    const finish = (res: { accessToken: string; expiresIn: number } | null) => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(timer);
+      cleanup();
+      resolve(res);
+    };
+
+    const parseHash = (hashStr: string) => {
+      if (!hashStr || (!hashStr.includes('access_token=') && !hashStr.includes('error='))) {
+        return false;
+      }
+      const params = new URLSearchParams(hashStr.replace(/^#/, ''));
+      const accessToken = params.get('access_token') || '';
+      const expiresIn = parseInt(params.get('expires_in') || '3600', 10) || 3600;
+      if (accessToken) {
+        finish({ accessToken, expiresIn });
+      } else {
+        finish(null);
+      }
+      return true;
+    };
+
+    const onMessage = (ev: MessageEvent) => {
+      if (ev.origin !== window.location.origin) return;
+      if (ev.data?.type === 'ytube_silent_oauth' && typeof ev.data.hash === 'string') {
+        parseHash(ev.data.hash);
+      }
+    };
+
+    window.addEventListener('message', onMessage);
+
+    const timer = window.setTimeout(() => finish(null), 4500);
+
+    iframe.onload = () => {
+      try {
+        const childHash = iframe.contentWindow?.location?.hash || '';
+        if (childHash && parseHash(childHash)) return;
+      } catch {
+        // Still on Google origin (e.g. X-Frame-Options or interactive login needed)
+      }
+    };
+
+    const params = new URLSearchParams({
+      client_id: cleanId,
+      redirect_uri: getOAuthRedirectUri(),
+      response_type: 'token',
+      scope: GOOGLE_OAUTH_SCOPES,
+      include_granted_scopes: 'true',
+      prompt: 'none',
+      state: `silent_${Date.now()}`,
+    });
+    if (loginHint?.trim()) {
+      params.set('login_hint', loginHint.trim());
+    }
+
+    iframe.src = `https://accounts.google.com/o/oauth2/v2/auth?${params.toString()}`;
+    document.body.appendChild(iframe);
+  });
 }
 
 export interface ParsedOAuthResult {

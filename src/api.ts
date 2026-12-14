@@ -117,4 +117,68 @@ export const api = {
       headers: { Authorization: `Bearer ${token}` },
     }).catch(() => {});
   },
+  async registerGoogleSession(payload: {
+    accessToken: string;
+    expiresAt?: number;
+    googlePlaylists?: unknown[];
+    lastSyncedAt?: number | null;
+    clientBridgeToken?: string;
+    library?: Record<string, unknown>;
+  }) {
+    const res = await fetch('/api/google-session/register', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+    return data as {
+      ok: boolean;
+      bridgeToken: string;
+      email: string;
+      user: { sub: string; name: string; email: string; picture: string };
+      expiresAt: number;
+    };
+  },
+  async pullGoogleSession(bridgeToken: string) {
+    const res = await fetch('/api/google-session/pull', {
+      headers: { Authorization: `Bearer ${bridgeToken}` },
+      cache: 'no-store',
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+    return data as {
+      email: string;
+      user: { sub: string; name: string; email: string; picture: string } | null;
+      accessToken: string;
+      expiresAt: number;
+      googlePlaylists: any[];
+      lastSyncedAt: number | null;
+      updatedAt: number;
+      library: any;
+    };
+  },
+  async updateGoogleSessionPlaylists(
+    bridgeToken: string,
+    payload: {
+      googlePlaylists?: unknown[];
+      lastSyncedAt?: number | null;
+      library?: Record<string, unknown>;
+    }
+  ) {
+    await fetch('/api/google-session/playlists', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${bridgeToken}`,
+      },
+      body: JSON.stringify(payload),
+    }).catch(() => {});
+  },
+  async logoutGoogleSession(bridgeToken: string) {
+    await fetch('/api/google-session/logout', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${bridgeToken}` },
+    }).catch(() => {});
+  },
 };

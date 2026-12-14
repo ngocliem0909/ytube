@@ -178,6 +178,7 @@ export const SaveToPlaylistModal: React.FC = () => {
     customPlaylists,
     toggleVideoInPlaylist,
     createPlaylist,
+    googleUser,
     googlePlaylists,
     isGoogleTokenValid,
     addVideoToGooglePlaylist,
@@ -250,7 +251,7 @@ export const SaveToPlaylistModal: React.FC = () => {
             </span>
           </button>
 
-          {isGoogleTokenValid && googlePlaylists.length > 0 && (
+          {(isGoogleTokenValid || googleUser) && googlePlaylists.length > 0 && (
             <div className="pt-2 pb-1 space-y-1 border-t border-white/[0.06]">
               <p className="px-3 text-[11px] font-semibold uppercase tracking-wider text-emerald-400 flex items-center gap-1.5">
                 <Cloud className="w-3.5 h-3.5" />

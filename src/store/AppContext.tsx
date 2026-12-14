@@ -15,6 +15,7 @@ import {
   fetchMyYouTubePlaylists,
   getDefaultGoogleClientId,
   startGoogleOAuthRedirect,
+  trySilentGoogleRefresh,
 } from '../utils/googleAuth';
 import type {
   CategorySlug,
@@ -82,6 +83,7 @@ interface StoredGoogleAuth {
   expiresAt: number;
   user: GoogleUserProfile | null;
   lastSyncedAt: number | null;
+  bridgeToken?: string;
 }
 
 const DEFAULT_SUBSCRIPTIONS: SubscribedChannel[] = [
@@ -219,7 +221,8 @@ interface AppContextValue {
   effectiveGoogleClientId: string;
   signInWithGoogle: (overrideClientId?: string) => void;
   signOutGoogle: () => void;
-  syncYouTubeAccount: (tokenOverride?: string) => Promise<void>;
+  ensureValidGoogleToken: () => Promise<string | null>;
+  syncYouTubeAccount: (tokenOverride?: string, expiresAtOverride?: number) => Promise<void>;
   createGoogleYouTubePlaylist: (
     title: string,
     description?: string,
@@ -327,7 +330,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   );
   const [linkingChannel, setLinkingChannel] = useState(false);
   const cloudSyncTimerRef = useRef<number | null>(null);
+  const googleBridgeSyncTimerRef = useRef<number | null>(null);
   const skipNextAutoSyncRef = useRef(false);
+  const googleAuthRef = useRef(googleAuth);
+  googleAuthRef.current = googleAuth;
+  const lastBridgePullAtRef = useRef(0);
+  const bridgePullPromiseRef = useRef<Promise<string | null> | null>(null);
+  const tokenRefreshPromiseRef = useRef<Promise<string | null> | null>(null);
 
   const showToast = useCallback((msg: string) => {
     setToastMessage(msg);
@@ -539,11 +548,176 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     googleAuth.accessToken && googleAuth.expiresAt > Date.now() + 30_000
   );
 
+  const registerSessionWithBridge = useCallback(
+    async (token: string, expiresAt: number, playlistsOverride?: PlaylistItem[], lastSyncedAt?: number | null) => {
+      try {
+        const res = await api.registerGoogleSession({
+          accessToken: token,
+          expiresAt,
+          googlePlaylists: playlistsOverride,
+          lastSyncedAt: lastSyncedAt ?? Date.now(),
+          clientBridgeToken: googleAuthRef.current.bridgeToken,
+          library: buildCloudPayload(),
+        });
+        if (res?.bridgeToken) {
+          setGoogleAuth((prev) => ({
+            ...prev,
+            bridgeToken: res.bridgeToken,
+            user: res.user || prev.user,
+            expiresAt: Math.max(prev.expiresAt, res.expiresAt || 0),
+          }));
+        }
+      } catch {
+        // Ignore bridge errors silently so local auth never fails
+      }
+    },
+    [buildCloudPayload]
+  );
+
+  const pullGoogleSessionFromBridge = useCallback(
+    async (force = false): Promise<string | null> => {
+      const bridgeToken = googleAuthRef.current.bridgeToken;
+      if (!bridgeToken) return null;
+
+      if (!force && Date.now() - lastBridgePullAtRef.current < 5000) {
+        const cur = googleAuthRef.current;
+        return cur.accessToken && cur.expiresAt > Date.now() + 30_000 ? cur.accessToken : null;
+      }
+
+      if (bridgePullPromiseRef.current) {
+        return bridgePullPromiseRef.current;
+      }
+
+      const promise = (async () => {
+        lastBridgePullAtRef.current = Date.now();
+        try {
+          const res = await api.pullGoogleSession(bridgeToken);
+          const cur = googleAuthRef.current;
+          const serverTokenValid = Boolean(
+            res.accessToken && res.expiresAt > Date.now() + 30_000
+          );
+          const localValid = Boolean(cur.accessToken && cur.expiresAt > Date.now() + 30_000);
+          const shouldAdoptToken =
+            serverTokenValid && (!localValid || res.expiresAt > cur.expiresAt);
+
+          setGoogleAuth((prev) => ({
+            ...prev,
+            user: res.user || prev.user,
+            accessToken: shouldAdoptToken ? res.accessToken : prev.accessToken,
+            expiresAt: shouldAdoptToken ? res.expiresAt : prev.expiresAt,
+            lastSyncedAt:
+              res.lastSyncedAt && (!prev.lastSyncedAt || res.lastSyncedAt > prev.lastSyncedAt)
+                ? res.lastSyncedAt
+                : prev.lastSyncedAt,
+          }));
+
+          if (shouldAdoptToken) {
+            setGoogleSyncError(null);
+          }
+
+          if (
+            Array.isArray(res.googlePlaylists) &&
+            res.googlePlaylists.length > 0 &&
+            (!cur.lastSyncedAt || (res.lastSyncedAt || 0) >= cur.lastSyncedAt)
+          ) {
+            setGooglePlaylists(res.googlePlaylists);
+          }
+
+          if (res.library && (!cur.lastSyncedAt || (res.library.updatedAt || 0) > cur.lastSyncedAt)) {
+            applyCloudData(res.library);
+          }
+
+          if (shouldAdoptToken) return res.accessToken;
+          return localValid ? cur.accessToken : null;
+        } catch (err: any) {
+          // Only drop bridgeToken if explicitly rejected with 401
+          if (String(err?.message || '').includes('hết hạn') || String(err?.message || '').includes('401')) {
+            setGoogleAuth((prev) => ({ ...prev, bridgeToken: undefined }));
+          }
+          return null;
+        } finally {
+          bridgePullPromiseRef.current = null;
+        }
+      })();
+
+      bridgePullPromiseRef.current = promise;
+      return promise;
+    },
+    [applyCloudData]
+  );
+
+  const ensureValidGoogleToken = useCallback(async (): Promise<string | null> => {
+    const cur = googleAuthRef.current;
+    if (cur.accessToken && cur.expiresAt > Date.now() + 60_000) {
+      return cur.accessToken;
+    }
+
+    if (tokenRefreshPromiseRef.current) {
+      return tokenRefreshPromiseRef.current;
+    }
+
+    const promise = (async () => {
+      try {
+        // 1. Check Cloudflare KV session bridge first (shares live login between Web & App Web)
+        const bridged = await pullGoogleSessionFromBridge(true);
+        if (bridged) return bridged;
+
+        // 2. Try silent prompt=none iframe refresh if we know user's email
+        const email = googleAuthRef.current.user?.email;
+        if (email && effectiveGoogleClientId) {
+          const silent = await trySilentGoogleRefresh(effectiveGoogleClientId, email);
+          if (silent?.accessToken) {
+            const newExpiresAt = Date.now() + silent.expiresIn * 1000;
+            setGoogleAuth((prev) => ({
+              ...prev,
+              accessToken: silent.accessToken,
+              expiresAt: newExpiresAt,
+            }));
+            setGoogleSyncError(null);
+            await registerSessionWithBridge(silent.accessToken, newExpiresAt);
+            return silent.accessToken;
+          }
+        }
+        return null;
+      } finally {
+        tokenRefreshPromiseRef.current = null;
+      }
+    })();
+
+    tokenRefreshPromiseRef.current = promise;
+    return promise;
+  }, [effectiveGoogleClientId, pullGoogleSessionFromBridge, registerSessionWithBridge]);
+
+  const signInWithGoogle = useCallback(
+    (overrideClientId?: string) => {
+      const cid = (overrideClientId || effectiveGoogleClientId).trim();
+      if (!cid) {
+        showToast('Vui lòng nhập Google OAuth Client ID trước khi đăng nhập');
+        return;
+      }
+      if (overrideClientId && overrideClientId.trim() !== settings.googleClientId) {
+        setSettings((prev) => ({ ...prev, googleClientId: overrideClientId.trim() }));
+      }
+      try {
+        startGoogleOAuthRedirect(cid, {
+          loginHint: googleAuthRef.current.user?.email,
+        });
+      } catch (err: any) {
+        showToast(err?.message || 'Không thể mở trang đăng nhập Google');
+      }
+    },
+    [effectiveGoogleClientId, settings.googleClientId, showToast]
+  );
+
   const syncYouTubeAccount = useCallback(
-    async (tokenOverride?: string, expiresAtOverride?: number) => {
-      const token = tokenOverride || googleAuth.accessToken;
+    async (tokenOverride?: string, expiresAtOverride?: number, allowRetry = true) => {
+      let token = tokenOverride || (await ensureValidGoogleToken()) || '';
       if (!token) {
-        showToast('Vui lòng đăng nhập Google để đồng bộ YouTube');
+        if (googleAuthRef.current.user?.email) {
+          signInWithGoogle();
+        } else {
+          showToast('Vui lòng đăng nhập Google để đồng bộ YouTube');
+        }
         return;
       }
       setSyncingGoogle(true);
@@ -551,21 +725,21 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
       try {
         // Step 1: Fetch Google profile FIRST and persist immediately so login ALWAYS sticks
-        let profile = googleAuth.user;
+        let profile = googleAuthRef.current.user;
         try {
           profile = await fetchGoogleUserProfile(token);
         } catch (profileErr: any) {
           if (profileErr?.message === 'TOKEN_EXPIRED') {
             throw profileErr;
           }
-          // Continue even if userinfo had a hiccup
         }
 
+        const effectiveExp = expiresAtOverride || googleAuthRef.current.expiresAt || Date.now() + 3500_000;
         if (profile) {
           setGoogleAuth((prev) => ({
             ...prev,
             accessToken: token,
-            expiresAt: expiresAtOverride || prev.expiresAt,
+            expiresAt: effectiveExp,
             user: profile,
           }));
           if (profile.name) {
@@ -577,6 +751,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         let playlistErrMsg: string | null = null;
         const [ytPlaylists, ytSubs, ytLiked] = await Promise.all([
           fetchMyYouTubePlaylists(token).catch((e: any) => {
+            if (e?.message === 'TOKEN_EXPIRED') throw e;
             playlistErrMsg = e?.message || 'Không thể tải playlist từ YouTube Data API v3';
             return null;
           }),
@@ -606,10 +781,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         setGoogleAuth((prev) => ({
           ...prev,
           accessToken: token,
-          expiresAt: expiresAtOverride || prev.expiresAt,
+          expiresAt: effectiveExp,
           user: profile || prev.user,
           lastSyncedAt: ytPlaylists !== null ? now : prev.lastSyncedAt,
         }));
+
+        // Register/update shared session bridge in Cloudflare KV so Web & App Web stay logged in together
+        await registerSessionWithBridge(
+          token,
+          effectiveExp,
+          ytPlaylists ?? undefined,
+          ytPlaylists !== null ? now : googleAuthRef.current.lastSyncedAt
+        );
 
         if (playlistErrMsg) {
           setGoogleSyncError(playlistErrMsg);
@@ -623,8 +806,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       } catch (err: any) {
         if (err?.message === 'TOKEN_EXPIRED') {
           setGoogleAuth((prev) => ({ ...prev, accessToken: '', expiresAt: 0 }));
-          setGoogleSyncError('Phiên đăng nhập Google đã hết hạn, vui lòng bấm Làm mới phiên Google.');
-          showToast('Phiên đăng nhập Google đã hết hạn, vui lòng đăng nhập lại');
+          if (allowRetry) {
+            const renewed = await ensureValidGoogleToken();
+            if (renewed && renewed !== token) {
+              setSyncingGoogle(false);
+              await syncYouTubeAccount(renewed, googleAuthRef.current.expiresAt, false);
+              return;
+            }
+          }
+          // Keep user & playlists logged in cleanly without a jarring error box
+          setGoogleSyncError(null);
+          showToast('Chạm "Làm mới phiên Google" để gia hạn kết nối YouTube');
         } else {
           setGoogleSyncError(err?.message || 'Không thể kết nối tới Google API');
           showToast(`Lỗi kết nối Google: ${err?.message || 'Không xác định'}`);
@@ -633,7 +825,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         setSyncingGoogle(false);
       }
     },
-    [googleAuth.accessToken, googleAuth.user, showToast]
+    [ensureValidGoogleToken, registerSessionWithBridge, signInWithGoogle, showToast]
   );
 
   // Automatically consume Google OAuth #access_token redirect on page load
@@ -658,31 +850,75 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       accessToken: oauthResult.accessToken,
       expiresAt,
     }));
+    setGoogleSyncError(null);
     showToast('Đang đồng bộ Playlist & tài khoản YouTube...');
-    syncYouTubeAccount(oauthResult.accessToken, expiresAt);
+    syncYouTubeAccount(oauthResult.accessToken, expiresAt, false);
   }, []);
 
-  const signInWithGoogle = useCallback(
-    (overrideClientId?: string) => {
-      const cid = (overrideClientId || effectiveGoogleClientId).trim();
-      if (!cid) {
-        showToast('Vui lòng nhập Google OAuth Client ID trước khi đăng nhập');
-        return;
+  // Keep Google session synced & alive across Web (Safari) <-> App Web (PWA) on open, focus, and interval
+  useEffect(() => {
+    const maintainSession = async () => {
+      const cur = googleAuthRef.current;
+      if (cur.bridgeToken) {
+        await pullGoogleSessionFromBridge(false);
       }
-      if (overrideClientId && overrideClientId.trim() !== settings.googleClientId) {
-        setSettings((prev) => ({ ...prev, googleClientId: overrideClientId.trim() }));
+      const after = googleAuthRef.current;
+      if (after.user?.email && (!after.accessToken || after.expiresAt < Date.now() + 8 * 60_000)) {
+        await ensureValidGoogleToken();
       }
-      try {
-        startGoogleOAuthRedirect(cid);
-      } catch (err: any) {
-        showToast(err?.message || 'Không thể mở trang đăng nhập Google');
-      }
-    },
-    [effectiveGoogleClientId, settings.googleClientId, showToast]
-  );
+    };
+
+    maintainSession();
+
+    const onVisibilityOrFocus = () => {
+      if (document.visibilityState === 'hidden') return;
+      maintainSession();
+    };
+
+    window.addEventListener('focus', onVisibilityOrFocus);
+    document.addEventListener('visibilitychange', onVisibilityOrFocus);
+    const intervalId = window.setInterval(maintainSession, 5 * 60_000);
+
+    return () => {
+      window.removeEventListener('focus', onVisibilityOrFocus);
+      document.removeEventListener('visibilitychange', onVisibilityOrFocus);
+      window.clearInterval(intervalId);
+    };
+  }, [pullGoogleSessionFromBridge, ensureValidGoogleToken]);
+
+  // Push library/playlist edits to Google bridge KV in background so Web & App Web share playlists
+  useEffect(() => {
+    const bridgeToken = googleAuth.bridgeToken;
+    if (!bridgeToken) return;
+    if (googleBridgeSyncTimerRef.current) window.clearTimeout(googleBridgeSyncTimerRef.current);
+    googleBridgeSyncTimerRef.current = window.setTimeout(() => {
+      api.updateGoogleSessionPlaylists(bridgeToken, {
+        googlePlaylists,
+        lastSyncedAt: googleAuth.lastSyncedAt,
+        library: buildCloudPayload(),
+      });
+    }, 2500);
+    return () => {
+      if (googleBridgeSyncTimerRef.current) window.clearTimeout(googleBridgeSyncTimerRef.current);
+    };
+  }, [
+    googleAuth.bridgeToken,
+    googleAuth.lastSyncedAt,
+    googlePlaylists,
+    customPlaylists,
+    savedPlaylists,
+    watchLater,
+    likedVideos,
+    subscriptions,
+    buildCloudPayload,
+  ]);
 
   const signOutGoogle = useCallback(() => {
-    setGoogleAuth({ accessToken: '', expiresAt: 0, user: null, lastSyncedAt: null });
+    const bt = googleAuthRef.current.bridgeToken;
+    if (bt) {
+      api.logoutGoogleSession(bt);
+    }
+    setGoogleAuth({ accessToken: '', expiresAt: 0, user: null, lastSyncedAt: null, bridgeToken: undefined });
     setGooglePlaylists([]);
     setGoogleSyncError(null);
     showToast('Đã đăng xuất tài khoản Google');
@@ -695,20 +931,21 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       privacy: 'private' | 'unlisted' | 'public' = 'private',
       initialVideo?: VideoItem
     ): Promise<PlaylistItem | null> => {
-      if (!isGoogleTokenValid || !googleAuth.accessToken) {
-        showToast('Phiên Google hết hạn — vui lòng đăng nhập lại');
+      const token = await ensureValidGoogleToken();
+      if (!token) {
+        showToast('Vui lòng chạm "Làm mới phiên Google" để tạo playlist trên YouTube');
         return null;
       }
       try {
         const created = await createYouTubeAccountPlaylist(
-          googleAuth.accessToken,
+          token,
           title,
           description,
           privacy
         );
         if (initialVideo) {
           await addVideoToYouTubeAccountPlaylist(
-            googleAuth.accessToken,
+            token,
             created.id,
             initialVideo.id
           );
@@ -723,7 +960,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         return null;
       }
     },
-    [isGoogleTokenValid, googleAuth.accessToken, showToast]
+    [ensureValidGoogleToken, showToast]
   );
 
   const updateGooglePlaylistCount = useCallback((playlistId: string, playableCount: number) => {
@@ -736,12 +973,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const addVideoToGooglePlaylist = useCallback(
     async (playlistId: string, video: VideoItem): Promise<boolean> => {
-      if (!isGoogleTokenValid || !googleAuth.accessToken) {
-        showToast('Phiên Google hết hạn — vui lòng đăng nhập lại');
+      const token = await ensureValidGoogleToken();
+      if (!token) {
+        showToast('Vui lòng chạm "Làm mới phiên Google" để thêm bài vào YouTube');
         return false;
       }
       try {
-        await addVideoToYouTubeAccountPlaylist(googleAuth.accessToken, playlistId, video.id);
+        await addVideoToYouTubeAccountPlaylist(token, playlistId, video.id);
         setGooglePlaylists((prev) =>
           prev.map((pl) => {
             if (pl.id !== playlistId) return pl;
@@ -763,7 +1001,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         return false;
       }
     },
-    [isGoogleTokenValid, googleAuth.accessToken, googlePlaylists, showToast]
+    [ensureValidGoogleToken, googlePlaylists, showToast]
   );
 
   const setActiveTab = useCallback((tab: MainTab) => {
@@ -1356,6 +1594,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         effectiveGoogleClientId,
         signInWithGoogle,
         signOutGoogle,
+        ensureValidGoogleToken,
         syncYouTubeAccount,
         createGoogleYouTubePlaylist,
         addVideoToGooglePlaylist,

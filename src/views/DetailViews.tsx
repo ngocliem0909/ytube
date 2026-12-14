@@ -36,6 +36,7 @@ export const PlaylistDetailView: React.FC<{
     googlePlaylists,
     googleAccessToken,
     isGoogleTokenValid,
+    ensureValidGoogleToken,
     updateGooglePlaylistCount,
     addVideoToGooglePlaylist,
     toggleVideoInPlaylist,
@@ -70,15 +71,37 @@ export const PlaylistDetailView: React.FC<{
     setLoading(true);
 
     const loadPlaylist = async () => {
-      // If signed in with Google & this is a user account playlist (may be private/unlisted),
-      // fetch via authenticated YouTube Data API v3 first!
-      if (isGoogleTokenValid && googleAccessToken && isAccountPlaylist) {
+      const cacheKey = `ytube_pl_cache_${playlistId}`;
+      const readCachedDetail = (): PlaylistDetail | null => {
         try {
-          const authed = await fetchYouTubePlaylistVideosAuthed(googleAccessToken, playlistId);
+          const raw = localStorage.getItem(cacheKey);
+          return raw ? (JSON.parse(raw) as PlaylistDetail) : null;
+        } catch {
+          return null;
+        }
+      };
+      const writeCachedDetail = (detail: PlaylistDetail) => {
+        try {
+          localStorage.setItem(cacheKey, JSON.stringify(detail));
+        } catch {
+          // ignore storage quota
+        }
+      };
+
+      // If signed in with Google & this is a user account playlist (may be private/unlisted),
+      // resolve live token via bridge/silent refresh if needed, then fetch via YouTube Data API v3!
+      let token = isGoogleTokenValid && googleAccessToken ? googleAccessToken : null;
+      if (!token && isAccountPlaylist) {
+        token = await ensureValidGoogleToken();
+      }
+
+      if (token && isAccountPlaylist) {
+        try {
+          const authed = await fetchYouTubePlaylistVideosAuthed(token, playlistId);
           if (!cancelled) {
             setUnavailableCount(authed.unavailableCount || 0);
             updateGooglePlaylistCount(playlistId, authed.videos.length);
-            setYtDetail({
+            const detailObj: PlaylistDetail = {
               id: playlistId,
               title: authed.title,
               channelName: authed.channelName,
@@ -86,36 +109,53 @@ export const PlaylistDetailView: React.FC<{
               videoCountText: `${authed.videos.length} video`,
               channelId: '',
               videos: authed.videos,
-            });
+            };
+            writeCachedDetail(detailObj);
+            setYtDetail(detailObj);
             return;
           }
         } catch {
-          // fall back to public endpoint below
+          // fall back to public endpoint or cached detail below
         }
       }
 
       try {
         const res = await api.getPlaylist(playlistId, settings.region);
         if (!cancelled) {
-          if (res.videos.length === 0 && isGoogleTokenValid && googleAccessToken) {
-            const authed = await fetchYouTubePlaylistVideosAuthed(googleAccessToken, playlistId).catch(() => null);
-            if (!cancelled && authed && authed.videos.length > 0) {
-              setYtDetail({
-                id: playlistId,
-                title: authed.title,
-                channelName: authed.channelName,
-                thumbnail: authed.videos[0]?.thumbnail || '',
-                videoCountText: `${authed.videos.length} video`,
-                channelId: '',
-                videos: authed.videos,
-              });
+          if (res.videos.length === 0) {
+            const retryToken = token || (await ensureValidGoogleToken());
+            if (retryToken) {
+              const authed = await fetchYouTubePlaylistVideosAuthed(retryToken, playlistId).catch(() => null);
+              if (!cancelled && authed && authed.videos.length > 0) {
+                const detailObj: PlaylistDetail = {
+                  id: playlistId,
+                  title: authed.title,
+                  channelName: authed.channelName,
+                  thumbnail: authed.videos[0]?.thumbnail || '',
+                  videoCountText: `${authed.videos.length} video`,
+                  channelId: '',
+                  videos: authed.videos,
+                };
+                writeCachedDetail(detailObj);
+                setYtDetail(detailObj);
+                return;
+              }
+            }
+            const cached = readCachedDetail();
+            if (cached && cached.videos.length > 0) {
+              setYtDetail(cached);
               return;
             }
+          } else {
+            writeCachedDetail(res);
           }
           setYtDetail(res);
         }
       } catch {
-        if (!cancelled) setYtDetail(null);
+        if (!cancelled) {
+          const cached = readCachedDetail();
+          setYtDetail(cached);
+        }
       }
     };
 
@@ -135,7 +175,7 @@ export const PlaylistDetailView: React.FC<{
   const videos: VideoItem[] = isCustom ? customPl?.videos || [] : ytDetail?.videos || [];
   const cover = videos[0]?.thumbnail || ytDetail?.thumbnail || '';
   const saved = !isCustom && isSavedPlaylist(playlistId);
-  const canAddSongs = Boolean(isCustom || (isAccountPlaylist && isGoogleTokenValid));
+  const canAddSongs = Boolean(isCustom || isAccountPlaylist);
 
   const handlePlayAll = (doShuffle = false) => {
     if (videos.length === 0) return;

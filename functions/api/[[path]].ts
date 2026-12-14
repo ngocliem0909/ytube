@@ -168,6 +168,200 @@ async function handleAccountRoutes(
   return jsonResponse({ error: 'Not found' }, 404, 0);
 }
 
+const GOOGLE_BRIDGE_TTL = 60 * 60 * 24 * 30; // 30 days rolling
+
+async function verifyGoogleAccessToken(accessToken: string) {
+  const [userRes, infoRes] = await Promise.all([
+    fetch('https://www.googleapis.com/oauth2/v3/userinfo', {
+      headers: { Authorization: `Bearer ${accessToken}` },
+    }),
+    fetch(`https://oauth2.googleapis.com/tokeninfo?access_token=${encodeURIComponent(accessToken)}`),
+  ]);
+  if (!userRes.ok) return null;
+  const user = (await userRes.json().catch(() => null)) as {
+    sub?: string;
+    name?: string;
+    email?: string;
+    picture?: string;
+  } | null;
+  if (!user?.email) return null;
+
+  const info = (infoRes.ok ? await infoRes.json().catch(() => null) : null) as {
+    expires_in?: string | number;
+  } | null;
+
+  return {
+    user: {
+      sub: user.sub || '',
+      name: user.name || user.email.split('@')[0],
+      email: user.email.toLowerCase(),
+      picture: user.picture || '',
+    },
+    expiresIn: Number(info?.expires_in || 0) || 3500,
+  };
+}
+
+async function handleGoogleSessionRoutes(
+  subRoute: string,
+  request: Request,
+  kv?: KVNamespace
+): Promise<Response> {
+  if (!kv) {
+    return jsonResponse({ error: 'Dịch vụ đồng bộ phiên chưa sẵn sàng' }, 503, 0);
+  }
+
+  if (subRoute === 'register' && request.method === 'POST') {
+    const body = (await request.json().catch(() => ({}))) as {
+      accessToken?: string;
+      expiresAt?: number;
+      googlePlaylists?: unknown[];
+      lastSyncedAt?: number | null;
+      clientBridgeToken?: string;
+      library?: Record<string, unknown>;
+    };
+    const accessToken = (body.accessToken || '').trim();
+    if (!accessToken) {
+      return jsonResponse({ error: 'Thiếu accessToken Google' }, 400, 0);
+    }
+
+    const verified = await verifyGoogleAccessToken(accessToken);
+    if (!verified) {
+      return jsonResponse({ error: 'Google token không hợp lệ hoặc đã hết hạn' }, 401, 0);
+    }
+
+    const email = verified.user.email;
+    const now = Date.now();
+    const serverExpiresAt = Math.min(
+      Math.max(Number(body.expiresAt || 0), now + verified.expiresIn * 1000),
+      now + 3600 * 1000
+    );
+
+    const existingRaw = await kv.get(`gsess:${email}`);
+    const existing = existingRaw ? JSON.parse(existingRaw) : null;
+
+    const mergedPlaylists =
+      Array.isArray(body.googlePlaylists) && body.googlePlaylists.length > 0
+        ? body.googlePlaylists
+        : existing?.googlePlaylists || [];
+
+    const sessionRecord = {
+      email,
+      user: verified.user,
+      accessToken,
+      expiresAt: serverExpiresAt,
+      googlePlaylists: mergedPlaylists,
+      lastSyncedAt: body.lastSyncedAt || existing?.lastSyncedAt || now,
+      updatedAt: now,
+    };
+
+    await kv.put(`gsess:${email}`, JSON.stringify(sessionRecord), {
+      expirationTtl: GOOGLE_BRIDGE_TTL,
+    });
+
+    if (body.library && typeof body.library === 'object') {
+      await kv.put(
+        `gdata:${email}`,
+        JSON.stringify({ ...body.library, updatedAt: now }),
+        { expirationTtl: GOOGLE_BRIDGE_TTL }
+      );
+    }
+
+    let bridgeToken = (body.clientBridgeToken || '').trim();
+    if (bridgeToken) {
+      const boundEmail = await kv.get(`gbridge:${bridgeToken}`);
+      if (boundEmail !== email) bridgeToken = '';
+    }
+    if (!bridgeToken) {
+      bridgeToken = randomHex(28);
+    }
+    await kv.put(`gbridge:${bridgeToken}`, email, { expirationTtl: GOOGLE_BRIDGE_TTL });
+
+    return jsonResponse(
+      {
+        ok: true,
+        bridgeToken,
+        email,
+        user: verified.user,
+        expiresAt: serverExpiresAt,
+      },
+      200,
+      0
+    );
+  }
+
+  const authHeader = request.headers.get('Authorization') || '';
+  const bridgeToken = authHeader.replace(/^Bearer\s+/i, '').trim();
+  if (!bridgeToken) {
+    return jsonResponse({ error: 'Thiếu mã bridge' }, 401, 0);
+  }
+  const email = await kv.get(`gbridge:${bridgeToken}`);
+  if (!email) {
+    return jsonResponse({ error: 'Phiên bridge đã hết hạn' }, 401, 0);
+  }
+
+  // Rolling 30-day renewal on every pull/update
+  await kv.put(`gbridge:${bridgeToken}`, email, { expirationTtl: GOOGLE_BRIDGE_TTL });
+
+  if (subRoute === 'pull' && request.method === 'GET') {
+    const [sessRaw, dataRaw] = await Promise.all([
+      kv.get(`gsess:${email}`),
+      kv.get(`gdata:${email}`),
+    ]);
+    const sess = sessRaw ? JSON.parse(sessRaw) : null;
+    const library = dataRaw ? JSON.parse(dataRaw) : null;
+    return jsonResponse(
+      {
+        email,
+        user: sess?.user || null,
+        accessToken: sess?.accessToken || '',
+        expiresAt: sess?.expiresAt || 0,
+        googlePlaylists: sess?.googlePlaylists || [],
+        lastSyncedAt: sess?.lastSyncedAt || null,
+        updatedAt: sess?.updatedAt || 0,
+        library,
+      },
+      200,
+      0
+    );
+  }
+
+  if (subRoute === 'playlists' && request.method === 'POST') {
+    const body = (await request.json().catch(() => ({}))) as {
+      googlePlaylists?: unknown[];
+      lastSyncedAt?: number | null;
+      library?: Record<string, unknown>;
+    };
+    const now = Date.now();
+    const existingRaw = await kv.get(`gsess:${email}`);
+    const existing = existingRaw ? JSON.parse(existingRaw) : { email };
+    if (Array.isArray(body.googlePlaylists)) {
+      existing.googlePlaylists = body.googlePlaylists;
+    }
+    if (body.lastSyncedAt) {
+      existing.lastSyncedAt = body.lastSyncedAt;
+    }
+    existing.updatedAt = now;
+    await kv.put(`gsess:${email}`, JSON.stringify(existing), {
+      expirationTtl: GOOGLE_BRIDGE_TTL,
+    });
+    if (body.library && typeof body.library === 'object') {
+      await kv.put(
+        `gdata:${email}`,
+        JSON.stringify({ ...body.library, updatedAt: now }),
+        { expirationTtl: GOOGLE_BRIDGE_TTL }
+      );
+    }
+    return jsonResponse({ ok: true, updatedAt: now }, 200, 0);
+  }
+
+  if (subRoute === 'logout' && request.method === 'POST') {
+    await kv.delete(`gbridge:${bridgeToken}`);
+    return jsonResponse({ ok: true }, 200, 0);
+  }
+
+  return jsonResponse({ error: 'Not found' }, 404, 0);
+}
+
 export async function onRequest(context: EventContext): Promise<Response> {
   const { request, params, env } = context;
 
@@ -197,6 +391,10 @@ export async function onRequest(context: EventContext): Promise<Response> {
   try {
     if (route === 'account') {
       return handleAccountRoutes(param, request, env?.YTUBE_SYNC);
+    }
+
+    if (route === 'google-session') {
+      return handleGoogleSessionRoutes(param, request, env?.YTUBE_SYNC);
     }
 
     if (route === 'health') {
