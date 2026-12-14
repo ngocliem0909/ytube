@@ -277,38 +277,33 @@ export const ProfileView: React.FC = () => {
           )}
 
           {googleUser ? (
-            <div className="space-y-2.5">
-              <div className="flex flex-wrap items-center gap-2">
-                <button
-                  disabled={syncingGoogle}
-                  onClick={() => syncYouTubeAccount()}
-                  className="flex items-center gap-1.5 px-4 py-2 rounded-full pill-active-blue text-xs font-semibold text-white disabled:opacity-60 cursor-pointer active:scale-95 transition"
-                >
-                  <RefreshCw className={`w-3.5 h-3.5 ${syncingGoogle ? 'animate-spin' : ''}`} />
-                  <span>{syncingGoogle ? 'Đang đồng bộ...' : 'Đồng bộ YouTube ngay'}</span>
-                </button>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                disabled={syncingGoogle}
+                onClick={() => syncYouTubeAccount()}
+                className="flex items-center gap-1.5 px-4 py-2 rounded-full pill-active-blue text-xs font-semibold text-white disabled:opacity-60 cursor-pointer active:scale-95 transition"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${syncingGoogle ? 'animate-spin' : ''}`} />
+                <span>{syncingGoogle ? 'Đang đồng bộ...' : 'Đồng bộ YouTube ngay'}</span>
+              </button>
 
-                {!isGoogleTokenValid && (
-                  <button
-                    onClick={() => signInWithGoogle()}
-                    className="flex items-center gap-2 px-4 py-2 rounded-full bg-white text-[#11131b] text-xs font-bold hover:bg-white/95 cursor-pointer active:scale-95 transition"
-                  >
-                    <GoogleGIcon className="w-4 h-4" />
-                    <span>Gia hạn phiên Google</span>
-                  </button>
-                )}
-
+              {!isGoogleTokenValid && (
                 <button
-                  onClick={signOutGoogle}
-                  className="flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-white/[0.07] hover:bg-[#ee272b]/20 text-xs font-semibold text-[#c7cbd6] hover:text-[#ff7c80] cursor-pointer transition"
+                  onClick={() => signInWithGoogle()}
+                  className="flex items-center gap-2 px-4 py-2 rounded-full bg-white text-[#11131b] text-xs font-bold hover:bg-white/95 cursor-pointer active:scale-95 transition"
                 >
-                  <LogOut className="w-3.5 h-3.5" />
-                  <span>Đăng xuất Google</span>
+                  <GoogleGIcon className="w-4 h-4" />
+                  <span>Gia hạn phiên Google</span>
                 </button>
-              </div>
-              <p className="text-[11px] text-[#8e929f]">
-                Phiên đăng nhập &amp; danh sách phát được giữ và tự đồng bộ giữa Web (Safari) và App Web.
-              </p>
+              )}
+
+              <button
+                onClick={signOutGoogle}
+                className="flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-white/[0.07] hover:bg-[#ee272b]/20 text-xs font-semibold text-[#c7cbd6] hover:text-[#ff7c80] cursor-pointer transition"
+              >
+                <LogOut className="w-3.5 h-3.5" />
+                <span>Đăng xuất Google</span>
+              </button>
             </div>
           ) : (
             <div className="flex flex-wrap items-center gap-2">
