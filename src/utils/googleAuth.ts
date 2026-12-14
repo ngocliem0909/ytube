@@ -452,6 +452,7 @@ export async function fetchYouTubePlaylistVideosAuthed(
         it.snippet?.videoOwnerChannelTitle || it.snippet?.channelTitle || 'YouTube',
       channelId: it.snippet?.videoOwnerChannelId || '',
       channelAvatar: '',
+      playlistItemId: it.id || undefined,
     };
   });
 
@@ -531,8 +532,8 @@ export async function addVideoToYouTubeAccountPlaylist(
   accessToken: string,
   playlistId: string,
   videoId: string
-): Promise<void> {
-  await googleApiFetch<any>(`${YT_API_BASE}/playlistItems?part=snippet`, accessToken, {
+): Promise<string | undefined> {
+  const created = await googleApiFetch<any>(`${YT_API_BASE}/playlistItems?part=snippet`, accessToken, {
     method: 'POST',
     body: JSON.stringify({
       snippet: {
@@ -544,6 +545,52 @@ export async function addVideoToYouTubeAccountPlaylist(
       },
     }),
   });
+  return created?.id || undefined;
+}
+
+export async function deleteYouTubeAccountPlaylist(
+  accessToken: string,
+  playlistId: string
+): Promise<void> {
+  await googleApiFetch<unknown>(
+    `${YT_API_BASE}/playlists?id=${encodeURIComponent(playlistId)}`,
+    accessToken,
+    { method: 'DELETE' }
+  );
+}
+
+export async function removeVideoFromYouTubeAccountPlaylist(
+  accessToken: string,
+  playlistId: string,
+  videoId: string,
+  playlistItemId?: string
+): Promise<void> {
+  let targetItemIds: string[] = playlistItemId ? [playlistItemId] : [];
+
+  if (targetItemIds.length === 0) {
+    const qs = new URLSearchParams({
+      part: 'id,snippet,contentDetails',
+      playlistId,
+      videoId,
+      maxResults: '10',
+    });
+    const data = await googleApiFetch<any>(`${YT_API_BASE}/playlistItems?${qs.toString()}`, accessToken);
+    targetItemIds = (data.items || [])
+      .map((it: any) => it.id)
+      .filter((id: unknown): id is string => typeof id === 'string' && id.length > 0);
+  }
+
+  if (targetItemIds.length === 0) {
+    throw new Error('Không tìm thấy video này trong playlist YouTube');
+  }
+
+  for (const itemId of targetItemIds) {
+    await googleApiFetch<unknown>(
+      `${YT_API_BASE}/playlistItems?id=${encodeURIComponent(itemId)}`,
+      accessToken,
+      { method: 'DELETE' }
+    );
+  }
 }
 
 export function extractYouTubePlaylistId(input: string): string | null {

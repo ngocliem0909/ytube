@@ -9,11 +9,13 @@ import {
   addVideoToYouTubeAccountPlaylist,
   consumeGoogleOAuthHash,
   createYouTubeAccountPlaylist,
+  deleteYouTubeAccountPlaylist,
   fetchGoogleUserProfile,
   fetchMyLikedVideos,
   fetchMySubscriptions,
   fetchMyYouTubePlaylists,
   getDefaultGoogleClientId,
+  removeVideoFromYouTubeAccountPlaylist,
   startGoogleOAuthRedirect,
   trySilentGoogleRefresh,
 } from '../utils/googleAuth';
@@ -230,6 +232,8 @@ interface AppContextValue {
     initialVideo?: VideoItem
   ) => Promise<PlaylistItem | null>;
   addVideoToGooglePlaylist: (playlistId: string, video: VideoItem) => Promise<boolean>;
+  removeVideoFromGooglePlaylist: (playlistId: string, video: VideoItem) => Promise<boolean>;
+  deleteGoogleYouTubePlaylist: (playlistId: string) => Promise<boolean>;
   updateGooglePlaylistCount: (playlistId: string, playableCount: number) => void;
 
   // Settings & Data management
@@ -1004,6 +1008,69 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     [ensureValidGoogleToken, googlePlaylists, showToast]
   );
 
+  const removeVideoFromGooglePlaylist = useCallback(
+    async (playlistId: string, video: VideoItem): Promise<boolean> => {
+      const token = await ensureValidGoogleToken();
+      if (!token) {
+        showToast('Vui lòng chạm "Gia hạn phiên Google" để xóa video khỏi YouTube');
+        return false;
+      }
+      try {
+        await removeVideoFromYouTubeAccountPlaylist(
+          token,
+          playlistId,
+          video.id,
+          video.playlistItemId
+        );
+        setGooglePlaylists((prev) =>
+          prev.map((pl) => {
+            if (pl.id !== playlistId) return pl;
+            const currentCount = parseInt(pl.videoCountText, 10);
+            return {
+              ...pl,
+              videoCountText:
+                Number.isNaN(currentCount) || currentCount <= 0
+                  ? pl.videoCountText
+                  : `${currentCount - 1} video`,
+            };
+          })
+        );
+        showToast('Đã xóa video khỏi playlist YouTube');
+        return true;
+      } catch (err: any) {
+        showToast(`Không thể xóa video khỏi YouTube: ${err?.message || 'Lỗi API'}`);
+        return false;
+      }
+    },
+    [ensureValidGoogleToken, showToast]
+  );
+
+  const deleteGoogleYouTubePlaylist = useCallback(
+    async (playlistId: string): Promise<boolean> => {
+      const token = await ensureValidGoogleToken();
+      if (!token) {
+        showToast('Vui lòng chạm "Gia hạn phiên Google" để xóa playlist trên YouTube');
+        return false;
+      }
+      try {
+        await deleteYouTubeAccountPlaylist(token, playlistId);
+        setGooglePlaylists((prev) => prev.filter((pl) => pl.id !== playlistId));
+        setSavedPlaylists((prev) => prev.filter((pl) => pl.id !== playlistId));
+        try {
+          localStorage.removeItem(`ytube_pl_cache_${playlistId}`);
+        } catch {
+          // ignore
+        }
+        showToast('Đã xóa playlist khỏi YouTube');
+        return true;
+      } catch (err: any) {
+        showToast(`Không thể xóa playlist YouTube: ${err?.message || 'Lỗi API'}`);
+        return false;
+      }
+    },
+    [ensureValidGoogleToken, showToast]
+  );
+
   const setActiveTab = useCallback((tab: MainTab) => {
     setActiveTabState(tab);
     setSubRoute(null);
@@ -1598,6 +1665,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         syncYouTubeAccount,
         createGoogleYouTubePlaylist,
         addVideoToGooglePlaylist,
+        removeVideoFromGooglePlaylist,
+        deleteGoogleYouTubePlaylist,
         updateGooglePlaylistCount,
         settings,
         updateSettings,

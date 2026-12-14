@@ -11,6 +11,7 @@ export interface VideoItem {
   channelAvatar: string;
   isLive?: boolean;
   description?: string;
+  playlistItemId?: string;
 }
 
 export interface VideoDetail extends VideoItem {

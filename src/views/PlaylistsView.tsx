@@ -43,6 +43,7 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({ featuredPlaylists 
     createPlaylist,
     createGoogleYouTubePlaylist,
     deletePlaylist,
+    deleteGoogleYouTubePlaylist,
     toggleSavePlaylist,
     openPlaylist,
     playVideo,
@@ -58,6 +59,8 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({ featuredPlaylists 
   const [createOnYouTube, setCreateOnYouTube] = useState(true);
   const [privacy, setPrivacy] = useState<'private' | 'unlisted' | 'public'>('private');
   const [creatingRemote, setCreatingRemote] = useState(false);
+  const [confirmDeletePl, setConfirmDeletePl] = useState<PlaylistItem | null>(null);
+  const [deletingRemote, setDeletingRemote] = useState(false);
 
   const [showImport, setShowImport] = useState(false);
   const [importUrl, setImportUrl] = useState('');
@@ -342,9 +345,22 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({ featuredPlaylists 
                       {pl.videoCountText}
                     </div>
                   </div>
-                  <div className="p-3.5">
-                    <h3 className="text-sm font-bold text-white line-clamp-1">{pl.title}</h3>
-                    <p className="text-xs text-[#8e929f] mt-0.5 truncate">Đồng bộ từ YouTube</p>
+                  <div className="p-3.5 flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <h3 className="text-sm font-bold text-white line-clamp-1">{pl.title}</h3>
+                      <p className="text-xs text-[#8e929f] mt-0.5 truncate">Đồng bộ từ YouTube</p>
+                    </div>
+                    <button
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setConfirmDeletePl(pl);
+                      }}
+                      className="shrink-0 p-1.5 rounded-lg text-[#7c8190] hover:text-[#ff6b70] hover:bg-[#ee272b]/15 cursor-pointer transition"
+                      title="Xóa playlist YouTube"
+                      aria-label={`Xóa playlist ${pl.title}`}
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
                   </div>
                 </div>
               ))}
@@ -510,6 +526,48 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({ featuredPlaylists 
             ))}
           </div>
         </section>
+      )}
+
+      {/* Confirm Delete Synced YouTube Playlist Modal */}
+      {confirmDeletePl && (
+        <div
+          onClick={() => !deletingRemote && setConfirmDeletePl(null)}
+          className="fixed inset-0 z-[70] bg-black/75 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full sm:max-w-sm rounded-t-3xl sm:rounded-2xl bg-[#151722] border border-white/[0.1] p-5 space-y-4 shadow-2xl pb-[calc(env(safe-area-inset-bottom,0px)+20px)]"
+          >
+            <div className="space-y-1.5">
+              <h3 className="text-base font-bold text-white">Xóa playlist khỏi YouTube?</h3>
+              <p className="text-xs text-[#9ba0ae] leading-relaxed">
+                Playlist <span className="font-semibold text-white">“{confirmDeletePl.title}”</span> sẽ bị xóa khỏi tài khoản YouTube của bạn và danh sách đồng bộ.
+              </p>
+            </div>
+            <div className="flex items-center justify-end gap-2.5 pt-1">
+              <button
+                disabled={deletingRemote}
+                onClick={() => setConfirmDeletePl(null)}
+                className="px-4 py-2 rounded-full bg-white/[0.08] hover:bg-white/[0.14] text-xs font-semibold text-white cursor-pointer disabled:opacity-50"
+              >
+                Hủy
+              </button>
+              <button
+                disabled={deletingRemote}
+                onClick={async () => {
+                  setDeletingRemote(true);
+                  const ok = await deleteGoogleYouTubePlaylist(confirmDeletePl.id);
+                  setDeletingRemote(false);
+                  if (ok) setConfirmDeletePl(null);
+                }}
+                className="flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#ee272b] hover:bg-[#ff3b3f] text-xs font-bold text-white cursor-pointer disabled:opacity-60"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>{deletingRemote ? 'Đang xóa...' : 'Xóa playlist'}</span>
+              </button>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );

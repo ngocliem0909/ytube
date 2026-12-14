@@ -9,6 +9,7 @@ import {
   ListMusic,
   Play,
   Plus,
+  RefreshCw,
   Search,
   Shuffle,
   Trash2,
@@ -39,6 +40,9 @@ export const PlaylistDetailView: React.FC<{
     ensureValidGoogleToken,
     updateGooglePlaylistCount,
     addVideoToGooglePlaylist,
+    removeVideoFromGooglePlaylist,
+    deleteGoogleYouTubePlaylist,
+    deletePlaylist,
     toggleVideoInPlaylist,
     history,
     likedVideos,
@@ -61,6 +65,9 @@ export const PlaylistDetailView: React.FC<{
   const [songResults, setSongResults] = useState<VideoItem[]>([]);
   const [addSourceTab, setAddSourceTab] = useState<'search' | 'history' | 'liked' | 'watchLater'>('history');
   const [addingVideoId, setAddingVideoId] = useState<string | null>(null);
+  const [removingVideoId, setRemovingVideoId] = useState<string | null>(null);
+  const [confirmDeletePlaylist, setConfirmDeletePlaylist] = useState(false);
+  const [deletingPlaylist, setDeletingPlaylist] = useState(false);
 
   const customPl = isCustom ? customPlaylists.find((p) => p.id === playlistId) : null;
   const isAccountPlaylist = !isCustom && googlePlaylists.some((p) => p.id === playlistId);
@@ -215,7 +222,7 @@ export const PlaylistDetailView: React.FC<{
       toggleVideoInPlaylist(playlistId, song);
       return;
     }
-    if (isAccountPlaylist && isGoogleTokenValid) {
+    if (isAccountPlaylist) {
       setAddingVideoId(song.id);
       const ok = await addVideoToGooglePlaylist(playlistId, song);
       setAddingVideoId(null);
@@ -225,7 +232,7 @@ export const PlaylistDetailView: React.FC<{
           if (prevVideos.some((x) => x.id === song.id)) return prev;
           const nextVideos = [song, ...prevVideos];
           updateGooglePlaylistCount(playlistId, nextVideos.length);
-          return {
+          const nextDetail: PlaylistDetail = {
             id: playlistId,
             title: prev?.title || title,
             channelName: prev?.channelName || subtitle,
@@ -234,7 +241,65 @@ export const PlaylistDetailView: React.FC<{
             channelId: '',
             videos: nextVideos,
           };
+          try {
+            localStorage.setItem(`ytube_pl_cache_${playlistId}`, JSON.stringify(nextDetail));
+          } catch {
+            // ignore
+          }
+          return nextDetail;
         });
+      }
+    }
+  };
+
+  const handleRemoveVideoFromPlaylist = async (video: VideoItem) => {
+    if (isCustom) {
+      toggleVideoInPlaylist(playlistId, video);
+      return;
+    }
+    if (isAccountPlaylist) {
+      setRemovingVideoId(video.id);
+      const ok = await removeVideoFromGooglePlaylist(playlistId, video);
+      setRemovingVideoId(null);
+      if (ok) {
+        setYtDetail((prev) => {
+          const prevVideos = prev?.videos || [];
+          const nextVideos = prevVideos.filter((x) => x.id !== video.id);
+          updateGooglePlaylistCount(playlistId, nextVideos.length);
+          const nextDetail: PlaylistDetail = {
+            id: playlistId,
+            title: prev?.title || title,
+            channelName: prev?.channelName || subtitle,
+            thumbnail: nextVideos[0]?.thumbnail || '',
+            videoCountText: `${nextVideos.length} video`,
+            channelId: '',
+            videos: nextVideos,
+          };
+          try {
+            localStorage.setItem(`ytube_pl_cache_${playlistId}`, JSON.stringify(nextDetail));
+          } catch {
+            // ignore
+          }
+          return nextDetail;
+        });
+      }
+    }
+  };
+
+  const handleDeleteCurrentPlaylist = async () => {
+    if (isCustom) {
+      deletePlaylist(playlistId);
+      setConfirmDeletePlaylist(false);
+      setSubRoute(null);
+      return;
+    }
+    if (isAccountPlaylist) {
+      setDeletingPlaylist(true);
+      const ok = await deleteGoogleYouTubePlaylist(playlistId);
+      setDeletingPlaylist(false);
+      if (ok) {
+        setConfirmDeletePlaylist(false);
+        setSubRoute(null);
       }
     }
   };
@@ -330,6 +395,16 @@ export const PlaylistDetailView: React.FC<{
                 )}
               </button>
             )}
+
+            {(isCustom || isAccountPlaylist) && (
+              <button
+                onClick={() => setConfirmDeletePlaylist(true)}
+                className="flex items-center gap-2 px-4 py-2.5 rounded-full bg-[#ee272b]/15 hover:bg-[#ee272b]/25 border border-[#ee272b]/30 text-sm font-semibold text-[#ff7c80] cursor-pointer active:scale-95 transition"
+              >
+                <Trash2 className="w-4 h-4" />
+                <span>Xóa playlist</span>
+              </button>
+            )}
           </div>
         </div>
       </div>
@@ -374,13 +449,23 @@ export const PlaylistDetailView: React.FC<{
                   video={v}
                   queue={videos}
                   index={idx}
-                  onRemove={
-                    isCustom
-                      ? () => toggleVideoInPlaylist(playlistId, v)
-                      : undefined
-                  }
                 />
               </div>
+              {(isCustom || isAccountPlaylist) && (
+                <button
+                  disabled={removingVideoId === v.id}
+                  onClick={() => handleRemoveVideoFromPlaylist(v)}
+                  className="shrink-0 w-8 h-8 rounded-full flex items-center justify-center text-[#7c8190] hover:text-[#ff6b70] hover:bg-[#ee272b]/15 disabled:opacity-50 cursor-pointer transition"
+                  title="Xóa khỏi playlist"
+                  aria-label="Xóa video khỏi playlist"
+                >
+                  {removingVideoId === v.id ? (
+                    <RefreshCw className="w-3.5 h-3.5 animate-spin text-[#ff7c80]" />
+                  ) : (
+                    <Trash2 className="w-4 h-4" />
+                  )}
+                </button>
+              )}
             </div>
           ))}
         </div>
@@ -552,6 +637,53 @@ export const PlaylistDetailView: React.FC<{
                   );
                 });
               })()}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Confirm Delete Playlist Modal */}
+      {confirmDeletePlaylist && (
+        <div
+          onClick={() => !deletingPlaylist && setConfirmDeletePlaylist(false)}
+          className="fixed inset-0 z-[70] bg-black/75 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full sm:max-w-sm rounded-t-3xl sm:rounded-2xl bg-[#151722] border border-white/[0.1] p-5 space-y-4 shadow-2xl pb-[calc(env(safe-area-inset-bottom,0px)+20px)]"
+          >
+            <div className="space-y-1.5">
+              <h3 className="text-base font-bold text-white">
+                {isAccountPlaylist ? 'Xóa playlist khỏi YouTube?' : 'Xóa playlist cá nhân?'}
+              </h3>
+              <p className="text-xs text-[#9ba0ae] leading-relaxed">
+                {isAccountPlaylist ? (
+                  <>
+                    Playlist <span className="font-semibold text-white">“{title}”</span> sẽ bị xóa khỏi tài khoản YouTube của bạn và danh sách đồng bộ.
+                  </>
+                ) : (
+                  <>
+                    Playlist <span className="font-semibold text-white">“{title}”</span> sẽ bị xóa khỏi thư viện của bạn.
+                  </>
+                )}
+              </p>
+            </div>
+            <div className="flex items-center justify-end gap-2.5 pt-1">
+              <button
+                disabled={deletingPlaylist}
+                onClick={() => setConfirmDeletePlaylist(false)}
+                className="px-4 py-2 rounded-full bg-white/[0.08] hover:bg-white/[0.14] text-xs font-semibold text-white cursor-pointer disabled:opacity-50"
+              >
+                Hủy
+              </button>
+              <button
+                disabled={deletingPlaylist}
+                onClick={handleDeleteCurrentPlaylist}
+                className="flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#ee272b] hover:bg-[#ff3b3f] text-xs font-bold text-white cursor-pointer disabled:opacity-60"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>{deletingPlaylist ? 'Đang xóa...' : 'Xóa playlist'}</span>
+              </button>
             </div>
           </div>
         </div>
