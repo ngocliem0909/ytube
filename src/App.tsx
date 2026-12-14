@@ -162,7 +162,9 @@ const AppShell: React.FC = () => {
         <DesktopSidebar />
         <main
           className={`flex-1 min-w-0 w-full max-w-full overflow-x-clip px-4 lg:px-6 ${
-            activeVideo && playerMinimized ? 'pb-40 lg:pb-24' : 'pb-24 lg:pb-10'
+            activeVideo && playerMinimized
+              ? 'pb-[calc(env(safe-area-inset-bottom,0px)+172px)] lg:pb-24'
+              : 'pb-[calc(env(safe-area-inset-bottom,0px)+88px)] lg:pb-10'
           }`}
         >
           {renderContent()}
@@ -180,7 +182,13 @@ const AppShell: React.FC = () => {
 
       {/* Toast Banner */}
       {toastMessage && (
-        <div className="fixed bottom-24 lg:bottom-6 left-1/2 -translate-x-1/2 z-[60] px-4 py-2.5 rounded-full bg-[#1b1f2e]/95 backdrop-blur-xl border border-white/15 shadow-2xl text-xs sm:text-sm font-medium text-white pointer-events-none animate-fade-in">
+        <div
+          className={`fixed left-1/2 -translate-x-1/2 z-[60] px-4 py-2.5 rounded-full bg-[#1b1f2e]/95 backdrop-blur-xl border border-white/15 shadow-2xl text-xs sm:text-sm font-medium text-white pointer-events-none animate-fade-in ${
+            activeVideo && playerMinimized
+              ? 'bottom-[calc(env(safe-area-inset-bottom,0px)+168px)] lg:bottom-24'
+              : 'bottom-[calc(env(safe-area-inset-bottom,0px)+84px)] lg:bottom-6'
+          }`}
+        >
           {toastMessage}
         </div>
       )}

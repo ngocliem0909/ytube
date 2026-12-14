@@ -1023,7 +1023,7 @@ export const VideoPlayerOverlay: React.FC = () => {
           !v
             ? 'fixed -left-[9999px] top-0 w-[320px] h-[180px] opacity-0 pointer-events-none overflow-hidden'
             : playerMinimized
-            ? 'fixed bottom-[76px] lg:bottom-4 right-3 left-3 sm:left-auto sm:w-[390px] max-w-[calc(100vw-24px)] z-40 rounded-2xl bg-[#14161f]/95 backdrop-blur-2xl border border-white/[0.12] shadow-2xl shadow-black/70 overflow-hidden transition-all'
+            ? 'fixed bottom-[calc(env(safe-area-inset-bottom,0px)+78px)] lg:bottom-4 right-3 left-3 sm:left-auto sm:w-[390px] max-w-[calc(100vw-24px)] z-40 rounded-2xl bg-[#14161f]/95 backdrop-blur-2xl border border-white/[0.12] shadow-2xl shadow-black/70 overflow-hidden transition-all'
             : `fixed inset-0 w-full max-w-full z-50 bg-[#0b0c10] overflow-y-auto overflow-x-hidden overscroll-y-contain ${
                 isDragging ? 'will-change-transform' : ''
               }`
