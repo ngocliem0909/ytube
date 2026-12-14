@@ -742,10 +742,60 @@ export async function getCategoryVideos(slug: string, gl = 'VN', hl = 'vi'): Pro
   return res.videos;
 }
 
-export async function getHomeFeed(gl = 'VN', hl = 'vi') {
+const DISCOVER_POOLS_VN = [
+  'nhạc acoustic chill việt nam live session',
+  'nhạc indie việt hay nhất chill thư giãn',
+  'lofi remix nhạc trẻ việt nam 2026',
+  'sách nói phát triển bản thân tóm tắt sách hay',
+  'ca sĩ mặt nạ anh trai say hi live stage',
+  'nhạc không lời piano deep focus study 4K',
+  'podcast tâm sự chữa lành việt nam hay nhất',
+  'khám phá du lịch ẩm thực việt nam 4K',
+];
+
+const DISCOVER_POOLS_US = [
+  'indie folk acoustic live session 4K',
+  'synthwave dark ambient space music 4K',
+  'deep focus jazz coffee shop ambience',
+  'tiny desk concert live performance',
+  'cinematic orchestral soundtrack epic mix',
+  'tech documentary science 4K full',
+];
+
+function shuffleArray<T>(arr: T[]): T[] {
+  const copy = [...arr];
+  for (let i = copy.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [copy[i], copy[j]] = [copy[j], copy[i]];
+  }
+  return copy;
+}
+
+export async function getHomeFeed(
+  gl = 'VN',
+  hl = 'vi',
+  options: { refresh?: boolean; seed?: number } = {}
+) {
+  const { refresh = false, seed = 0 } = options;
   const cacheKey = `home:${gl}:${hl}`;
-  const cached = getCached<any>(cacheKey);
-  if (cached) return cached;
+  if (!refresh) {
+    const cached = getCached<any>(cacheKey);
+    if (cached) return cached;
+  }
+
+  const pool = gl === 'US' ? DISCOVER_POOLS_US : DISCOVER_POOLS_VN;
+  const idxA = Math.abs(seed) % pool.length;
+  const idxB = (idxA + 3) % pool.length;
+  const discoverQueryA = refresh
+    ? pool[idxA]
+    : gl === 'US'
+    ? 'epic cinematic live performance 4K music'
+    : 'Vie Channel live stage Vpop MV official 4K';
+  const discoverQueryB = refresh
+    ? pool[idxB]
+    : gl === 'US'
+    ? '4K cozy autumn rain ambience jazz'
+    : 'nhạc chill nhẹ nhàng thư giãn Huỳnh Công Hiếu';
 
   const [
     heroAmbient,
@@ -761,30 +811,37 @@ export async function getHomeFeed(gl = 'VN', hl = 'vi') {
       hl,
       limit: 3,
     }).catch(() => ({ videos: [], playlists: [], channels: [] })),
-    searchYouTube('Võ Hạ Trâm Ca Sĩ Mặt Nạ Live Stage Vie Channel', {
-      type: 'video',
-      gl,
-      hl,
-      limit: 4,
-    }).catch(() => ({ videos: [], playlists: [], channels: [] })),
+    searchYouTube(
+      refresh ? pool[(idxA + 1) % pool.length] : 'Võ Hạ Trâm Ca Sĩ Mặt Nạ Live Stage Vie Channel',
+      {
+        type: 'video',
+        gl,
+        hl,
+        limit: refresh ? 8 : 4,
+      }
+    ).catch(() => ({ videos: [], playlists: [], channels: [] })),
     searchYouTube('Cảm Ơn Người Đã Thức Cùng Tôi Phùng Khánh Linh', {
       type: 'video',
       gl,
       hl,
       limit: 2,
     }).catch(() => ({ videos: [], playlists: [], channels: [] })),
+    searchYouTube(discoverQueryB, { type: 'video', gl, hl, limit: refresh ? 10 : 4 }).catch(() => ({
+      videos: [],
+      playlists: [],
+      channels: [],
+    })),
+    searchYouTube(discoverQueryA, { type: 'video', gl, hl, limit: 16 }).catch(() => ({
+      videos: [],
+      playlists: [],
+      channels: [],
+    })),
     searchYouTube(
-      gl === 'US' ? '4K cozy autumn rain ambience jazz' : 'nhạc chill nhẹ nhàng thư giãn Huỳnh Công Hiếu',
-      { type: 'video', gl, hl, limit: 4 }
-    ).catch(() => ({ videos: [], playlists: [], channels: [] })),
-    searchYouTube(
-      gl === 'US'
-        ? 'epic cinematic live performance 4K music'
-        : 'Vie Channel live stage Vpop MV official 4K',
-      { type: 'video', gl, hl, limit: 16 }
-    ).catch(() => ({ videos: [], playlists: [], channels: [] })),
-    searchYouTube(
-      gl === 'US' ? 'ambient deep focus chill music playlist' : 'nhạc việt hay nhất chill playlist',
+      refresh
+        ? `${pool[(idxA + 2) % pool.length]} playlist`
+        : gl === 'US'
+        ? 'ambient deep focus chill music playlist'
+        : 'nhạc việt hay nhất chill playlist',
       { type: 'playlist', gl, hl, limit: 10 }
     ).catch(() => ({ videos: [], playlists: [], channels: [] })),
   ]);
@@ -819,17 +876,23 @@ export async function getHomeFeed(gl = 'VN', hl = 'vi') {
     if (!seedHistory.some((x) => x.id === v.id)) seedHistory.push(v);
   }
 
-  // Recommended feed: live stage / V-Pop featured first, then rich mix
+  // Recommended feed: live stage / V-Pop featured first, then rich mix (shuffled on refresh)
+  const combinedRec = refresh
+    ? shuffleArray([...recommendedRes.videos, ...historyChill.videos, ...heroMasked.videos])
+    : [...heroMasked.videos, ...recommendedRes.videos, ...historyChill.videos];
+
   const recommended: VideoItem[] = [];
   const recSeen = new Set<string>(hero.map((h) => h.id));
-  for (const v of [...heroMasked.videos, ...recommendedRes.videos, ...historyChill.videos]) {
+  for (const v of combinedRec) {
     if (!recSeen.has(v.id)) {
       recSeen.add(v.id);
       recommended.push(v);
     }
   }
 
-  const featuredPlaylists = musicPlaylistsRes.playlists.slice(0, 10);
+  const featuredPlaylists = refresh
+    ? shuffleArray(musicPlaylistsRes.playlists).slice(0, 10)
+    : musicPlaylistsRes.playlists.slice(0, 10);
 
   const result = {
     hero,
@@ -837,7 +900,9 @@ export async function getHomeFeed(gl = 'VN', hl = 'vi') {
     recommended: recommended.slice(0, 18),
     featuredPlaylists,
   };
-  setCache(cacheKey, result);
+  if (!refresh) {
+    setCache(cacheKey, result);
+  }
   return result;
 }
 

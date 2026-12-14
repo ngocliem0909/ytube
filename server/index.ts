@@ -32,7 +32,9 @@ app.get('/api/health', (_req, res) => {
 app.get('/api/home', async (req, res) => {
   try {
     const { gl, hl } = getLocale(req);
-    const data = await getHomeFeed(gl, hl);
+    const refresh = req.query.refresh === '1';
+    const seed = parseInt(String(req.query.t || '0'), 10) || Date.now();
+    const data = await getHomeFeed(gl, hl, { refresh, seed });
     res.json(data);
   } catch (err: any) {
     console.error('[API /home]', err?.message);

@@ -187,11 +187,12 @@ export const HomeView: React.FC<HomeViewProps> = ({
               <div className="flex items-center justify-between">
                 <h2 className="text-[16px] font-bold text-white/90">Khám phá thêm</h2>
                 <button
+                  disabled={loadingHome}
                   onClick={onRefreshHome}
-                  className="flex items-center gap-1.5 text-xs font-medium text-[#8e929f] hover:text-white cursor-pointer"
+                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white/[0.06] hover:bg-white/[0.12] text-xs font-medium text-[#c7cbd6] hover:text-white disabled:opacity-60 active:scale-95 transition cursor-pointer"
                 >
-                  <RefreshCw className={`w-3.5 h-3.5 ${loadingHome ? 'animate-spin' : ''}`} />
-                  Làm mới
+                  <RefreshCw className={`w-3.5 h-3.5 ${loadingHome ? 'animate-spin text-[#38a8ff]' : ''}`} />
+                  <span>{loadingHome ? 'Đang làm mới...' : 'Làm mới'}</span>
                 </button>
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-x-5 gap-y-6">

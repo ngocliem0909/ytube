@@ -31,22 +31,28 @@ const AppShell: React.FC = () => {
   const [loadingHome, setLoadingHome] = useState(true);
   const [homeError, setHomeError] = useState<string | null>(null);
 
-  const loadHome = useCallback(async () => {
-    setLoadingHome(true);
-    setHomeError(null);
-    try {
-      const data = await api.getHome(settings.region);
-      setHomeData(data);
-      seedInitialData(data.seedHistory, data.recommended);
-    } catch (err: any) {
-      setHomeError(err?.message || 'Không thể kết nối tới máy chủ dữ liệu YouTube');
-    } finally {
-      setLoadingHome(false);
-    }
-  }, [settings.region, seedInitialData]);
+  const loadHome = useCallback(
+    async (refresh = false) => {
+      setLoadingHome(true);
+      setHomeError(null);
+      try {
+        const data = await api.getHome(settings.region, refresh);
+        setHomeData(data);
+        seedInitialData(data.seedHistory, data.recommended);
+        if (refresh) {
+          showToast('Đã làm mới danh sách khám phá');
+        }
+      } catch (err: any) {
+        setHomeError(err?.message || 'Không thể kết nối tới máy chủ dữ liệu YouTube');
+      } finally {
+        setLoadingHome(false);
+      }
+    },
+    [settings.region, seedInitialData, showToast]
+  );
 
   useEffect(() => {
-    loadHome();
+    loadHome(false);
   }, [loadHome]);
 
   // Handle deep-link ?v=<videoId>&t=<seconds>&bg=1 (e.g. handoff from iOS Web App to Safari PiP)
@@ -132,7 +138,7 @@ const AppShell: React.FC = () => {
           <div className="my-4 p-4 rounded-2xl bg-[#ee272b]/10 border border-[#ee272b]/30 flex items-center justify-between gap-4">
             <p className="text-sm text-[#ff7c80]">{homeError}</p>
             <button
-              onClick={loadHome}
+              onClick={() => loadHome(true)}
               className="px-3.5 py-1.5 rounded-full bg-white/10 text-xs font-semibold text-white hover:bg-white/20 cursor-pointer shrink-0"
             >
               Thử lại
@@ -142,7 +148,7 @@ const AppShell: React.FC = () => {
         <HomeView
           homeData={homeData}
           loadingHome={loadingHome}
-          onRefreshHome={loadHome}
+          onRefreshHome={() => loadHome(true)}
         />
       </>
     );
