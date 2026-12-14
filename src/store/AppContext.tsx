@@ -336,6 +336,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const cloudSyncTimerRef = useRef<number | null>(null);
   const googleBridgeSyncTimerRef = useRef<number | null>(null);
   const skipNextAutoSyncRef = useRef(false);
+  const skipNextBridgePushRef = useRef(true);
+  const lastBridgePushSigRef = useRef('');
   const googleAuthRef = useRef(googleAuth);
   googleAuthRef.current = googleAuth;
   const lastBridgePullAtRef = useRef(0);
@@ -389,6 +391,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       linkedChannelPlaylists,
     ]
   );
+
+  const buildCloudPayloadRef = useRef(buildCloudPayload);
+  buildCloudPayloadRef.current = buildCloudPayload;
 
   const applyCloudData = useCallback((data: any) => {
     if (!data || typeof data !== 'object') return;
@@ -561,7 +566,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           googlePlaylists: playlistsOverride,
           lastSyncedAt: lastSyncedAt ?? Date.now(),
           clientBridgeToken: googleAuthRef.current.bridgeToken,
-          library: buildCloudPayload(),
+          library: buildCloudPayloadRef.current(),
         });
         if (res?.bridgeToken) {
           setGoogleAuth((prev) => ({
@@ -575,7 +580,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         // Ignore bridge errors silently so local auth never fails
       }
     },
-    [buildCloudPayload]
+    []
   );
 
   const pullGoogleSessionFromBridge = useCallback(
@@ -624,10 +629,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             res.googlePlaylists.length > 0 &&
             (!cur.lastSyncedAt || (res.lastSyncedAt || 0) >= cur.lastSyncedAt)
           ) {
+            skipNextBridgePushRef.current = true;
             setGooglePlaylists(res.googlePlaylists);
           }
 
           if (res.library && (!cur.lastSyncedAt || (res.library.updatedAt || 0) > cur.lastSyncedAt)) {
+            skipNextBridgePushRef.current = true;
             applyCloudData(res.library);
           }
 
@@ -863,12 +870,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   useEffect(() => {
     const maintainSession = async () => {
       const cur = googleAuthRef.current;
-      if (cur.bridgeToken) {
-        await pullGoogleSessionFromBridge(false);
-      }
-      const after = googleAuthRef.current;
-      if (after.user?.email && (!after.accessToken || after.expiresAt < Date.now() + 8 * 60_000)) {
+      if (!cur.user?.email && !cur.bridgeToken) return;
+      if (!cur.accessToken || cur.expiresAt < Date.now() + 8 * 60_000) {
         await ensureValidGoogleToken();
+      } else if (cur.bridgeToken) {
+        await pullGoogleSessionFromBridge(false);
       }
     };
 
@@ -881,7 +887,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
     window.addEventListener('focus', onVisibilityOrFocus);
     document.addEventListener('visibilitychange', onVisibilityOrFocus);
-    const intervalId = window.setInterval(maintainSession, 5 * 60_000);
+    const intervalId = window.setInterval(maintainSession, 10 * 60_000);
 
     return () => {
       window.removeEventListener('focus', onVisibilityOrFocus);
@@ -890,31 +896,44 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     };
   }, [pullGoogleSessionFromBridge, ensureValidGoogleToken]);
 
-  // Push library/playlist edits to Google bridge KV in background so Web & App Web share playlists
+  // Push playlist/subscription edits to Google bridge KV ONLY when user actually modifies them
   useEffect(() => {
-    const bridgeToken = googleAuth.bridgeToken;
+    const bridgeToken = googleAuthRef.current.bridgeToken;
     if (!bridgeToken) return;
+
+    const sig = JSON.stringify({
+      gp: googlePlaylists.map((p) => `${p.id}:${p.videoCountText}`),
+      cp: customPlaylists.map((p) => `${p.id}:${p.name}:${p.videos.length}`),
+      sp: savedPlaylists.map((p) => p.id),
+      sub: subscriptions.map((s) => s.id),
+    });
+
+    if (skipNextBridgePushRef.current) {
+      skipNextBridgePushRef.current = false;
+      lastBridgePushSigRef.current = sig;
+      return;
+    }
+
+    if (sig === lastBridgePushSigRef.current) return;
+
     if (googleBridgeSyncTimerRef.current) window.clearTimeout(googleBridgeSyncTimerRef.current);
     googleBridgeSyncTimerRef.current = window.setTimeout(() => {
+      lastBridgePushSigRef.current = sig;
       api.updateGoogleSessionPlaylists(bridgeToken, {
         googlePlaylists,
-        lastSyncedAt: googleAuth.lastSyncedAt,
-        library: buildCloudPayload(),
+        lastSyncedAt: googleAuthRef.current.lastSyncedAt,
+        library: buildCloudPayloadRef.current(),
       });
-    }, 2500);
+    }, 3000);
     return () => {
       if (googleBridgeSyncTimerRef.current) window.clearTimeout(googleBridgeSyncTimerRef.current);
     };
   }, [
     googleAuth.bridgeToken,
-    googleAuth.lastSyncedAt,
     googlePlaylists,
     customPlaylists,
     savedPlaylists,
-    watchLater,
-    likedVideos,
     subscriptions,
-    buildCloudPayload,
   ]);
 
   const signOutGoogle = useCallback(() => {

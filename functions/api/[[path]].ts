@@ -168,7 +168,21 @@ async function handleAccountRoutes(
   return jsonResponse({ error: 'Not found' }, 404, 0);
 }
 
-const GOOGLE_BRIDGE_TTL = 60 * 60 * 24 * 30; // 30 days rolling
+const GOOGLE_BRIDGE_TTL = 60 * 60 * 24 * 30; // 30 days
+
+async function safeKvPut(
+  kv: KVNamespace,
+  key: string,
+  value: string,
+  options?: { expirationTtl?: number }
+): Promise<boolean> {
+  try {
+    await kv.put(key, value, options);
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 async function verifyGoogleAccessToken(accessToken: string) {
   const [userRes, infoRes] = await Promise.all([
@@ -244,37 +258,44 @@ async function handleGoogleSessionRoutes(
         ? body.googlePlaylists
         : existing?.googlePlaylists || [];
 
+    const mergedLibrary =
+      body.library && typeof body.library === 'object'
+        ? { ...body.library, updatedAt: now }
+        : existing?.library || null;
+
     const sessionRecord = {
       email,
       user: verified.user,
       accessToken,
       expiresAt: serverExpiresAt,
       googlePlaylists: mergedPlaylists,
+      library: mergedLibrary,
       lastSyncedAt: body.lastSyncedAt || existing?.lastSyncedAt || now,
       updatedAt: now,
     };
 
-    await kv.put(`gsess:${email}`, JSON.stringify(sessionRecord), {
+    // Single KV write for session + playlists + library
+    const saved = await safeKvPut(kv, `gsess:${email}`, JSON.stringify(sessionRecord), {
       expirationTtl: GOOGLE_BRIDGE_TTL,
     });
 
-    if (body.library && typeof body.library === 'object') {
-      await kv.put(
-        `gdata:${email}`,
-        JSON.stringify({ ...body.library, updatedAt: now }),
-        { expirationTtl: GOOGLE_BRIDGE_TTL }
-      );
-    }
-
     let bridgeToken = (body.clientBridgeToken || '').trim();
+    let bridgeAlreadyValid = false;
     if (bridgeToken) {
       const boundEmail = await kv.get(`gbridge:${bridgeToken}`);
-      if (boundEmail !== email) bridgeToken = '';
+      if (boundEmail === email) {
+        bridgeAlreadyValid = true;
+      } else {
+        bridgeToken = '';
+      }
     }
     if (!bridgeToken) {
       bridgeToken = randomHex(28);
     }
-    await kv.put(`gbridge:${bridgeToken}`, email, { expirationTtl: GOOGLE_BRIDGE_TTL });
+    // Only write gbridge key when newly issued (saves KV put quota)
+    if (!bridgeAlreadyValid) {
+      await safeKvPut(kv, `gbridge:${bridgeToken}`, email, { expirationTtl: GOOGLE_BRIDGE_TTL });
+    }
 
     return jsonResponse(
       {
@@ -283,6 +304,7 @@ async function handleGoogleSessionRoutes(
         email,
         user: verified.user,
         expiresAt: serverExpiresAt,
+        kvSaved: saved,
       },
       200,
       0
@@ -299,16 +321,15 @@ async function handleGoogleSessionRoutes(
     return jsonResponse({ error: 'Phiên bridge đã hết hạn' }, 401, 0);
   }
 
-  // Rolling 30-day renewal on every pull/update
-  await kv.put(`gbridge:${bridgeToken}`, email, { expirationTtl: GOOGLE_BRIDGE_TTL });
-
+  // Pure read-only pull (0 KV writes!)
   if (subRoute === 'pull' && request.method === 'GET') {
-    const [sessRaw, dataRaw] = await Promise.all([
-      kv.get(`gsess:${email}`),
-      kv.get(`gdata:${email}`),
-    ]);
+    const sessRaw = await kv.get(`gsess:${email}`);
     const sess = sessRaw ? JSON.parse(sessRaw) : null;
-    const library = dataRaw ? JSON.parse(dataRaw) : null;
+    let library = sess?.library || null;
+    if (!library) {
+      const legacyDataRaw = await kv.get(`gdata:${email}`);
+      library = legacyDataRaw ? JSON.parse(legacyDataRaw) : null;
+    }
     return jsonResponse(
       {
         email,
@@ -340,22 +361,18 @@ async function handleGoogleSessionRoutes(
     if (body.lastSyncedAt) {
       existing.lastSyncedAt = body.lastSyncedAt;
     }
+    if (body.library && typeof body.library === 'object') {
+      existing.library = { ...body.library, updatedAt: now };
+    }
     existing.updatedAt = now;
-    await kv.put(`gsess:${email}`, JSON.stringify(existing), {
+    const saved = await safeKvPut(kv, `gsess:${email}`, JSON.stringify(existing), {
       expirationTtl: GOOGLE_BRIDGE_TTL,
     });
-    if (body.library && typeof body.library === 'object') {
-      await kv.put(
-        `gdata:${email}`,
-        JSON.stringify({ ...body.library, updatedAt: now }),
-        { expirationTtl: GOOGLE_BRIDGE_TTL }
-      );
-    }
-    return jsonResponse({ ok: true, updatedAt: now }, 200, 0);
+    return jsonResponse({ ok: saved, updatedAt: now }, 200, 0);
   }
 
   if (subRoute === 'logout' && request.method === 'POST') {
-    await kv.delete(`gbridge:${bridgeToken}`);
+    await kv.delete(`gbridge:${bridgeToken}`).catch(() => {});
     return jsonResponse({ ok: true }, 200, 0);
   }
 
