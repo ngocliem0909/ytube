@@ -204,10 +204,10 @@ export async function onRequest(context: EventContext): Promise<Response> {
     }
 
     if (route === 'home') {
-      const refresh = url.searchParams.get('refresh') === '1';
+      const refresh = url.searchParams.get('refresh') !== '0';
       const seed = parseInt(url.searchParams.get('t') || '0', 10) || Date.now();
       const data = await getHomeFeed(gl, hl, { refresh, seed });
-      return jsonResponse(data, 200, refresh ? 0 : 300);
+      return jsonResponse(data, 200, 0);
     }
 
     if (route === 'category' && param) {

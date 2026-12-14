@@ -41,8 +41,8 @@ export function extractYouTubeVideoId(input: string): string | null {
 }
 
 export const api = {
-  getHome(region: 'VN' | 'US' = 'VN', refresh = false) {
-    const qs = refresh ? `&refresh=1&t=${Date.now()}` : '';
+  getHome(region: 'VN' | 'US' = 'VN', refresh = true) {
+    const qs = refresh ? `&refresh=1&t=${Date.now()}` : `&t=${Date.now()}`;
     return fetchJson<HomeFeedResponse>(`/api/home?region=${region}${qs}`);
   },
   getCategory(slug: string, region: 'VN' | 'US' = 'VN') {

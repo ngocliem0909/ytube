@@ -776,12 +776,8 @@ export async function getHomeFeed(
   hl = 'vi',
   options: { refresh?: boolean; seed?: number } = {}
 ) {
-  const { refresh = false, seed = 0 } = options;
-  const cacheKey = `home:${gl}:${hl}`;
-  if (!refresh) {
-    const cached = getCached<any>(cacheKey);
-    if (cached) return cached;
-  }
+  const refresh = options.refresh !== false;
+  const seed = options.seed || Date.now();
 
   const pool = gl === 'US' ? DISCOVER_POOLS_US : DISCOVER_POOLS_VN;
   const idxA = Math.abs(seed) % pool.length;
@@ -900,9 +896,6 @@ export async function getHomeFeed(
     recommended: recommended.slice(0, 18),
     featuredPlaylists,
   };
-  if (!refresh) {
-    setCache(cacheKey, result);
-  }
   return result;
 }
 

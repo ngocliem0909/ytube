@@ -32,9 +32,10 @@ app.get('/api/health', (_req, res) => {
 app.get('/api/home', async (req, res) => {
   try {
     const { gl, hl } = getLocale(req);
-    const refresh = req.query.refresh === '1';
+    const refresh = req.query.refresh !== '0';
     const seed = parseInt(String(req.query.t || '0'), 10) || Date.now();
     const data = await getHomeFeed(gl, hl, { refresh, seed });
+    res.setHeader('Cache-Control', 'no-store');
     res.json(data);
   } catch (err: any) {
     console.error('[API /home]', err?.message);
