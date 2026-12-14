@@ -17,6 +17,7 @@ import {
   PlayCircle,
   RefreshCw,
   Settings,
+  Share2,
   Trash2,
   TvMinimalPlay,
   Upload,
@@ -633,6 +634,49 @@ export const ProfileView: React.FC = () => {
                 </button>
               ))}
             </div>
+          </div>
+
+          {/* Share App */}
+          <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3.5">
+            <div className="flex items-center gap-3">
+              <Share2 className="w-4 h-4 text-[#38a8ff]" />
+              <div>
+                <p className="text-sm font-medium text-white">Chia sẻ ứng dụng YTube</p>
+                <p className="text-xs text-[#8e929f]">Gửi link kèm mô tả giới thiệu đầy đủ cho bạn bè</p>
+              </div>
+            </div>
+            <button
+              onClick={async () => {
+                const shareUrl = 'https://ytube-app.pages.dev/';
+                const shareTitle = 'YTube — Xem Video & Nghe Nhạc Nền Trực Tuyến';
+                const shareText = [
+                  'YTube (ytube-app.pages.dev) là ứng dụng web xem video và nghe nhạc trực tuyến tối ưu hóa trải nghiệm trên di động với các tính năng nổi bật:',
+                  '• Khám phá nội dung đa dạng: Theo dõi video thịnh hành, livestream, quản lý kênh đăng ký và lưu trữ lịch sử xem trực quan.',
+                  '• Đồng bộ hóa thông minh: Kết nối trực tiếp tài khoản Google hoặc nhập link/@handle để đồng bộ toàn bộ Playlist từ YouTube về nền tảng chỉ với một chạm.',
+                  '• Chế độ nghe nhạc nền chuyên biệt: Cho phép tắt hình để nghe âm thanh mượt mà, tích hợp các tiện ích như Tối OLED (tiết kiệm pin & bảo vệ mắt), hẹn giờ tắt, điều chỉnh tốc độ phát và quản lý hàng chờ linh hoạt.',
+                  '• Giao diện tối hiện đại: Thiết kế tối giản, thao tác vuốt chạm mượt mà như một ứng dụng gốc (Native App) ngay trên trình duyệt.',
+                ].join('\n');
+
+                try {
+                  if (navigator.share) {
+                    await navigator.share({ title: shareTitle, text: shareText, url: shareUrl });
+                    return;
+                  }
+                } catch (err: any) {
+                  if (err?.name === 'AbortError') return;
+                }
+                try {
+                  await navigator.clipboard.writeText(`${shareText}\n${shareUrl}`);
+                  showToast('Đã sao chép nội dung giới thiệu & link YTube');
+                } catch {
+                  showToast('Không thể sao chép tự động');
+                }
+              }}
+              className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-full pill-active-blue text-xs font-semibold text-white cursor-pointer active:scale-95 transition"
+            >
+              <Share2 className="w-3.5 h-3.5" />
+              Chia sẻ
+            </button>
           </div>
 
           {/* Backup / Restore */}

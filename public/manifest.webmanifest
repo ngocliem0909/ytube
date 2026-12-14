@@ -1,7 +1,7 @@
 {
   "name": "YTube",
   "short_name": "YTube",
-  "description": "Xem video YouTube trực tuyến với giao diện tối hiện đại",
+  "description": "YTube là ứng dụng web xem video và nghe nhạc trực tuyến tối ưu hóa trải nghiệm trên di động: khám phá nội dung đa dạng, đồng bộ Playlist YouTube 1 chạm, nghe nhạc nền Tối OLED và giao diện tối mượt mà như Native App.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
