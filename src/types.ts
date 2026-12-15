@@ -12,6 +12,7 @@ export interface VideoItem {
   isLive?: boolean;
   description?: string;
   playlistItemId?: string;
+  publishedAt?: number;
 }
 
 export interface VideoDetail extends VideoItem {

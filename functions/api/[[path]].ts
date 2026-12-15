@@ -7,6 +7,7 @@ import {
   getChannelDetails,
   getPlaylistDetails,
   getChannelPlaylistsByHandle,
+  getSubscriptionsLatestFeed,
 } from '../../server/youtube';
 
 interface KVNamespace {
@@ -453,6 +454,17 @@ export async function onRequest(context: EventContext): Promise<Response> {
       const refresh = url.searchParams.get('refresh') === '1';
       const data = await getChannelDetails(param, gl, hl, { refresh });
       return jsonResponse(data, 200, refresh ? 0 : 300);
+    }
+
+    if (route === 'subscriptions-feed' && request.method === 'POST') {
+      const body = (await request.json().catch(() => ({}))) as {
+        channelIds?: string[];
+        refresh?: boolean;
+      };
+      const channelIds = Array.isArray(body.channelIds) ? body.channelIds : [];
+      const refresh = Boolean(body.refresh || url.searchParams.get('refresh') === '1');
+      const videos = await getSubscriptionsLatestFeed(channelIds, gl, hl, { refresh });
+      return jsonResponse({ videos }, 200, 0);
     }
 
     if (route === 'channel-playlists') {

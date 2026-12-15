@@ -11,6 +11,7 @@ import {
   getChannelDetails,
   getPlaylistDetails,
   getChannelPlaylistsByHandle,
+  getSubscriptionsLatestFeed,
 } from './youtube.js';
 
 const app = express();
@@ -103,6 +104,20 @@ app.get('/api/channel/:id', async (req, res) => {
   } catch (err: any) {
     console.error('[API /channel]', err?.message);
     res.status(500).json({ error: err?.message || 'Không thể tải thông tin kênh' });
+  }
+});
+
+app.post('/api/subscriptions-feed', async (req, res) => {
+  try {
+    const { gl, hl } = getLocale(req);
+    const channelIds = Array.isArray(req.body?.channelIds) ? req.body.channelIds : [];
+    const refresh = Boolean(req.body?.refresh || req.query.refresh === '1');
+    const videos = await getSubscriptionsLatestFeed(channelIds, gl, hl, { refresh });
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({ videos });
+  } catch (err: any) {
+    console.error('[API /subscriptions-feed]', err?.message);
+    res.status(500).json({ error: err?.message || 'Không thể tải video mới từ kênh đăng ký' });
   }
 });
 

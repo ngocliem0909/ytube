@@ -10,58 +10,88 @@ export const SubscriptionsView: React.FC = () => {
   const [selectedChannelId, setSelectedChannelId] = useState<string>('ALL');
   const [feedVideos, setFeedVideos] = useState<VideoItem[]>([]);
   const [loading, setLoading] = useState(false);
-  const [batchOffset, setBatchOffset] = useState(0);
 
-  const loadFeed = async (manualRefresh = false, offsetOverride?: number) => {
+  const loadFeed = async (manualRefresh = false) => {
     if (subscriptions.length === 0) {
       setFeedVideos([]);
       return;
     }
-    const activeOffset = offsetOverride ?? batchOffset;
     setLoading(true);
     try {
-      let targets = subscriptions;
       if (selectedChannelId === 'ALL') {
-        const count = Math.min(6, subscriptions.length);
-        const picked = [];
-        for (let i = 0; i < count; i++) {
-          picked.push(subscriptions[(activeOffset + i) % subscriptions.length]);
+        // Fetch latest uploads via YouTube RSS across ALL subscribed channels (in chunks of 25
+        // to stay well under Cloudflare Workers' subrequest limit), then sort newest-first!
+        const avatarByChannelId = new Map<string, string>();
+        for (const ch of subscriptions) {
+          if (ch.id && ch.avatar) avatarByChannelId.set(ch.id, ch.avatar);
         }
-        targets = picked;
-      } else {
-        targets = subscriptions.filter((s) => s.id === selectedChannelId);
-      }
 
-      const results = await Promise.all(
-        targets.map((ch) =>
-          api
-            .getChannel(ch.id, settings.region, manualRefresh)
-            .then((d) => d.videos.slice(0, selectedChannelId === 'ALL' ? 6 : 18))
-            .catch(() => [] as VideoItem[])
-        )
-      );
+        const chunks: string[][] = [];
+        for (let i = 0; i < subscriptions.length; i += 25) {
+          chunks.push(subscriptions.slice(i, i + 25).map((s) => s.id));
+        }
 
-      // Interleave videos across channels when viewing ALL
-      const merged: VideoItem[] = [];
-      const seen = new Set<string>();
-      const maxLen = Math.max(0, ...results.map((r) => r.length));
-      for (let i = 0; i < maxLen; i++) {
-        for (const list of results) {
-          const item = list[i];
-          if (item && !seen.has(item.id)) {
-            seen.add(item.id);
-            merged.push(item);
+        const chunkResults = await Promise.all(
+          chunks.map((ids) =>
+            api.getSubscriptionsFeed(ids, settings.region, manualRefresh).catch(() => [] as VideoItem[])
+          )
+        );
+
+        const seen = new Set<string>();
+        const allLatest: VideoItem[] = [];
+        for (const list of chunkResults) {
+          for (const v of list) {
+            if (!seen.has(v.id)) {
+              seen.add(v.id);
+              allLatest.push({
+                ...v,
+                channelAvatar: v.channelAvatar || avatarByChannelId.get(v.channelId) || '',
+              });
+            }
           }
         }
-      }
-      setFeedVideos(merged);
 
-      if (manualRefresh) {
-        if (selectedChannelId === 'ALL') {
-          showToast('Đã làm mới video từ các kênh đăng ký');
-        } else {
-          const chName = subscriptions.find((s) => s.id === selectedChannelId)?.name || 'kênh';
-          showToast(`Đã làm mới video mới nhất từ ${chName}`);
+        allLatest.sort((a, b) => (b.publishedAt || 0) - (a.publishedAt || 0));
+
+        // Fallback to first 5 channels' browse endpoint only if RSS yielded nothing
+        if (allLatest.length === 0) {
+          const fallbackResults = await Promise.all(
+            subscriptions.slice(0, 5).map((ch) =>
+              api
+                .getChannel(ch.id, settings.region, manualRefresh)
+                .then((d) => d.videos.slice(0, 6))
+                .catch(() => [] as VideoItem[])
+            )
+          );
+          const maxLen = Math.max(0, ...fallbackResults.map((r) => r.length));
+          for (let i = 0; i < maxLen; i++) {
+            for (const list of fallbackResults) {
+              const item = list[i];
+              if (item && !seen.has(item.id)) {
+                seen.add(item.id);
+                allLatest.push(item);
+              }
+            }
+          }
+        }
+
+        setFeedVideos(allLatest.slice(0, 48));
+        if (manualRefresh) {
+          showToast(`Đã cập nhật video mới nhất từ ${subscriptions.length} kênh đăng ký`);
+        }
+      } else {
+        const target = subscriptions.find((s) => s.id === selectedChannelId);
+        if (!target) {
+          setFeedVideos([]);
+          return;
+        }
+        const detail = await api
+          .getChannel(target.id, settings.region, manualRefresh)
+          .catch(() => null);
+        const videos = (detail?.videos || []).slice(0, 24);
+        setFeedVideos(videos);
+        if (manualRefresh) {
+          showToast(`Đã làm mới video mới nhất từ ${target.name}`);
         }
       }
     } finally {
@@ -71,13 +101,7 @@ export const SubscriptionsView: React.FC = () => {
 
   const handleManualRefresh = () => {
     if (loading) return;
-    if (selectedChannelId === 'ALL' && subscriptions.length > 6) {
-      const nextOffset = (batchOffset + 6) % subscriptions.length;
-      setBatchOffset(nextOffset);
-      loadFeed(true, nextOffset);
-    } else {
-      loadFeed(true);
-    }
+    loadFeed(true);
   };
 
   useEffect(() => {

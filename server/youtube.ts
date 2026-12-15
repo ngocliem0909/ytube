@@ -1032,3 +1032,123 @@ export async function getChannelPlaylistsByHandle(
   setCache(cacheKey, result, 180_000);
   return result;
 }
+
+function decodeXmlEntities(str: string): string {
+  return str
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;|&apos;/g, "'")
+    .replace(/&#(\d+);/g, (_m, n) => String.fromCharCode(Number(n)))
+    .replace(/&#x([0-9a-fA-F]+);/g, (_m, h) => String.fromCharCode(parseInt(h, 16)));
+}
+
+function formatRelativeTimeFromIso(isoDate: string, hl = 'vi'): string {
+  const ts = Date.parse(isoDate);
+  if (!Number.isFinite(ts)) return '';
+  const diffSec = Math.max(0, Math.floor((Date.now() - ts) / 1000));
+  const min = Math.floor(diffSec / 60);
+  const hr = Math.floor(diffSec / 3600);
+  const day = Math.floor(diffSec / 86400);
+  const week = Math.floor(day / 7);
+  const month = Math.floor(day / 30);
+  const year = Math.floor(day / 365);
+
+  if (hl === 'en') {
+    if (hr < 1) return `${Math.max(1, min)}m ago`;
+    if (day < 1) return `${hr}h ago`;
+    if (day < 7) return `${day}d ago`;
+    if (day < 30) return `${week}w ago`;
+    if (day < 365) return `${month}mo ago`;
+    return `${year}y ago`;
+  }
+  if (hr < 1) return `${Math.max(1, min)} phút trước`;
+  if (day < 1) return `${hr} giờ trước`;
+  if (day < 7) return `${day} ngày trước`;
+  if (day < 30) return `${week} tuần trước`;
+  if (day < 365) return `${month} tháng trước`;
+  return `${year} năm trước`;
+}
+
+export async function getSubscriptionsLatestFeed(
+  channelIds: string[],
+  _gl = 'VN',
+  hl = 'vi',
+  options: { refresh?: boolean } = {}
+): Promise<Array<VideoItem & { publishedAt: number }>> {
+  const uniqueIds = Array.from(
+    new Set(channelIds.map((id) => id.trim()).filter((id) => /^UC[a-zA-Z0-9_-]{10,}$/.test(id)))
+  ).slice(0, 30);
+
+  if (uniqueIds.length === 0) return [];
+
+  const cacheKey = `subsfeed:${hl}:${uniqueIds.join(',')}`;
+  if (!options.refresh) {
+    const cached = getCached<Array<VideoItem & { publishedAt: number }>>(cacheKey);
+    if (cached) return cached;
+  }
+
+  const perChannelResults = await Promise.all(
+    uniqueIds.map(async (cid) => {
+      try {
+        const res = await fetch(
+          `https://www.youtube.com/feeds/videos.xml?channel_id=${encodeURIComponent(cid)}`,
+          {
+            headers: {
+              'User-Agent': 'Mozilla/5.0 (compatible; YTubeFeed/1.0)',
+              Accept: 'application/atom+xml, application/xml, text/xml',
+            },
+          }
+        );
+        if (!res.ok) return [] as Array<VideoItem & { publishedAt: number }>;
+        const xml = await res.text();
+        const entries = xml.match(/<entry>[\s\S]*?<\/entry>/g) || [];
+        const items: Array<VideoItem & { publishedAt: number }> = [];
+
+        for (const entry of entries.slice(0, 6)) {
+          const vid = entry.match(/<yt:videoId>([^<]+)<\/yt:videoId>/)?.[1]?.trim();
+          if (!vid) continue;
+          const rawTitle = entry.match(/<title>([\s\S]*?)<\/title>/)?.[1] || 'YouTube Video';
+          const rawAuthor = entry.match(/<author>\s*<name>([\s\S]*?)<\/name>/)?.[1] || 'YouTube';
+          const publishedIso = entry.match(/<published>([^<]+)<\/published>/)?.[1]?.trim() || '';
+          const publishedAt = Date.parse(publishedIso) || 0;
+          const viewsRaw = entry.match(/<media:statistics\s+views="(\d+)"/)?.[1];
+
+          items.push({
+            id: vid,
+            title: decodeXmlEntities(rawTitle.trim()),
+            thumbnail: `https://i.ytimg.com/vi/${vid}/hqdefault.jpg`,
+            duration: '',
+            durationSeconds: 0,
+            viewsText: viewsRaw ? cleanViewsText(formatViewsShort(parseInt(viewsRaw, 10))) : '',
+            publishedText: formatRelativeTimeFromIso(publishedIso, hl),
+            publishedAt,
+            channelName: decodeXmlEntities(rawAuthor.trim()),
+            channelId: cid,
+            channelAvatar: '',
+          });
+        }
+        return items;
+      } catch {
+        return [] as Array<VideoItem & { publishedAt: number }>;
+      }
+    })
+  );
+
+  const seen = new Set<string>();
+  const merged: Array<VideoItem & { publishedAt: number }> = [];
+  for (const list of perChannelResults) {
+    for (const v of list) {
+      if (!seen.has(v.id)) {
+        seen.add(v.id);
+        merged.push(v);
+      }
+    }
+  }
+
+  merged.sort((a, b) => (b.publishedAt || 0) - (a.publishedAt || 0));
+  const out = merged.slice(0, 48);
+  setCache(cacheKey, out, 120_000);
+  return out;
+}

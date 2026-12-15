@@ -67,6 +67,19 @@ export const api = {
     const qs = refresh ? `&refresh=1&t=${Date.now()}` : '';
     return fetchJson<ChannelDetail>(`/api/channel/${encodeURIComponent(id)}?region=${region}${qs}`);
   },
+  async getSubscriptionsFeed(channelIds: string[], region: 'VN' | 'US' = 'VN', refresh = false) {
+    const res = await fetch(
+      `/api/subscriptions-feed?region=${region}${refresh ? `&refresh=1&t=${Date.now()}` : ''}`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ channelIds, refresh }),
+      }
+    );
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+    return (data.videos || []) as VideoItem[];
+  },
   getPlaylist(id: string, region: 'VN' | 'US' = 'VN') {
     return fetchJson<PlaylistDetail>(`/api/playlist/${encodeURIComponent(id)}?region=${region}`);
   },
