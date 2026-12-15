@@ -1031,7 +1031,7 @@ export const VideoPlayerOverlay: React.FC = () => {
       >
         {/* Top bar when expanded (also draggable downward) */}
         {v && !playerMinimized && (
-          <div className="relative lg:sticky lg:top-0 z-20 px-4 pt-[calc(env(safe-area-inset-top)+14px)] pb-2.5 bg-[#0b0c10] border-b border-white/[0.06]">
+          <div className="relative lg:sticky lg:top-0 z-20 px-4 pt-[calc(env(safe-area-inset-top,0px)+14px)] pb-2.5 bg-[#0b0c10] border-b border-white/[0.06]">
             {/* Native iOS-style drag pill indicator */}
             <div className="flex justify-center mb-1.5 lg:hidden">
               <div className="w-10 h-1 rounded-full bg-white/25" />
@@ -1507,7 +1507,7 @@ export const VideoPlayerOverlay: React.FC = () => {
           </div>
 
           {/* Top Bar */}
-          <div className="relative z-10 flex items-center justify-between px-4 pt-[calc(env(safe-area-inset-top)+16px)] pb-3">
+          <div className="relative z-10 flex items-center justify-between px-4 pt-[calc(env(safe-area-inset-top,0px)+16px)] pb-3">
             <button
               onClick={() => setAudioMode(false)}
               className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white/[0.1] hover:bg-white/[0.16] text-xs font-semibold text-white cursor-pointer"
@@ -1782,7 +1782,7 @@ export const VideoPlayerOverlay: React.FC = () => {
             </div>
 
             {/* Header: X | Danh sách phát (N) | Chọn */}
-            <div className="relative z-10 flex items-center justify-between px-4 pt-[calc(env(safe-area-inset-top)+16px)] pb-3">
+            <div className="relative z-10 flex items-center justify-between px-4 pt-[calc(env(safe-area-inset-top,0px)+16px)] pb-3">
               <div className="flex items-center gap-3 min-w-0">
                 <button
                   onClick={() => {
