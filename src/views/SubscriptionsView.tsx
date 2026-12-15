@@ -6,27 +6,36 @@ import { useApp } from '../store/AppContext';
 import type { VideoItem } from '../types';
 
 export const SubscriptionsView: React.FC = () => {
-  const { subscriptions, openChannel, setSearchOpen, settings } = useApp();
+  const { subscriptions, openChannel, setSearchOpen, settings, showToast } = useApp();
   const [selectedChannelId, setSelectedChannelId] = useState<string>('ALL');
   const [feedVideos, setFeedVideos] = useState<VideoItem[]>([]);
   const [loading, setLoading] = useState(false);
+  const [batchOffset, setBatchOffset] = useState(0);
 
-  const loadFeed = async () => {
+  const loadFeed = async (manualRefresh = false, offsetOverride?: number) => {
     if (subscriptions.length === 0) {
       setFeedVideos([]);
       return;
     }
+    const activeOffset = offsetOverride ?? batchOffset;
     setLoading(true);
     try {
-      const targets =
-        selectedChannelId === 'ALL'
-          ? subscriptions.slice(0, 5)
-          : subscriptions.filter((s) => s.id === selectedChannelId);
+      let targets = subscriptions;
+      if (selectedChannelId === 'ALL') {
+        const count = Math.min(6, subscriptions.length);
+        const picked = [];
+        for (let i = 0; i < count; i++) {
+          picked.push(subscriptions[(activeOffset + i) % subscriptions.length]);
+        }
+        targets = picked;
+      } else {
+        targets = subscriptions.filter((s) => s.id === selectedChannelId);
+      }
 
       const results = await Promise.all(
         targets.map((ch) =>
           api
-            .getChannel(ch.id, settings.region)
+            .getChannel(ch.id, settings.region, manualRefresh)
             .then((d) => d.videos.slice(0, selectedChannelId === 'ALL' ? 6 : 18))
             .catch(() => [] as VideoItem[])
         )
@@ -46,13 +55,33 @@ export const SubscriptionsView: React.FC = () => {
         }
       }
       setFeedVideos(merged);
+
+      if (manualRefresh) {
+        if (selectedChannelId === 'ALL') {
+          showToast('Đã làm mới video từ các kênh đăng ký');
+        } else {
+          const chName = subscriptions.find((s) => s.id === selectedChannelId)?.name || 'kênh';
+          showToast(`Đã làm mới video mới nhất từ ${chName}`);
+        }
+      }
     } finally {
       setLoading(false);
     }
   };
 
+  const handleManualRefresh = () => {
+    if (loading) return;
+    if (selectedChannelId === 'ALL' && subscriptions.length > 6) {
+      const nextOffset = (batchOffset + 6) % subscriptions.length;
+      setBatchOffset(nextOffset);
+      loadFeed(true, nextOffset);
+    } else {
+      loadFeed(true);
+    }
+  };
+
   useEffect(() => {
-    loadFeed();
+    loadFeed(false);
   }, [subscriptions.length, selectedChannelId, settings.region]);
 
   return (
@@ -64,11 +93,13 @@ export const SubscriptionsView: React.FC = () => {
         </div>
         <div className="flex items-center gap-2">
           <button
-            onClick={loadFeed}
-            className="w-9 h-9 rounded-full pill-glass flex items-center justify-center text-[#c7cbd6] hover:text-white cursor-pointer"
+            disabled={loading}
+            onClick={handleManualRefresh}
+            className="w-9 h-9 rounded-full pill-glass flex items-center justify-center text-[#c7cbd6] hover:text-white disabled:opacity-60 active:scale-95 transition cursor-pointer"
             title="Làm mới"
+            aria-label="Làm mới kênh đăng ký"
           >
-            <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
+            <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin text-[#38a8ff]' : ''}`} />
           </button>
           <button
             onClick={() => setSearchOpen(true)}

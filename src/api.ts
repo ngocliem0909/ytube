@@ -63,8 +63,9 @@ export const api = {
   getVideo(id: string, region: 'VN' | 'US' = 'VN') {
     return fetchJson<VideoDetail>(`/api/video/${encodeURIComponent(id)}?region=${region}`);
   },
-  getChannel(id: string, region: 'VN' | 'US' = 'VN') {
-    return fetchJson<ChannelDetail>(`/api/channel/${encodeURIComponent(id)}?region=${region}`);
+  getChannel(id: string, region: 'VN' | 'US' = 'VN', refresh = false) {
+    const qs = refresh ? `&refresh=1&t=${Date.now()}` : '';
+    return fetchJson<ChannelDetail>(`/api/channel/${encodeURIComponent(id)}?region=${region}${qs}`);
   },
   getPlaylist(id: string, region: 'VN' | 'US' = 'VN') {
     return fetchJson<PlaylistDetail>(`/api/playlist/${encodeURIComponent(id)}?region=${region}`);

@@ -450,8 +450,9 @@ export async function onRequest(context: EventContext): Promise<Response> {
     }
 
     if (route === 'channel' && param) {
-      const data = await getChannelDetails(param, gl, hl);
-      return jsonResponse(data, 200, 300);
+      const refresh = url.searchParams.get('refresh') === '1';
+      const data = await getChannelDetails(param, gl, hl, { refresh });
+      return jsonResponse(data, 200, refresh ? 0 : 300);
     }
 
     if (route === 'channel-playlists') {

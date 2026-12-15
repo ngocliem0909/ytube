@@ -536,10 +536,17 @@ export async function getVideoDetails(videoId: string, gl = 'VN', hl = 'vi') {
   return video;
 }
 
-export async function getChannelDetails(channelId: string, gl = 'VN', hl = 'vi') {
+export async function getChannelDetails(
+  channelId: string,
+  gl = 'VN',
+  hl = 'vi',
+  options: { refresh?: boolean } = {}
+) {
   const cacheKey = `channel:${gl}:${hl}:${channelId}`;
-  const cached = getCached<any>(cacheKey);
-  if (cached) return cached;
+  if (!options.refresh) {
+    const cached = getCached<any>(cacheKey);
+    if (cached) return cached;
+  }
 
   const data = await innertubePost('browse', {
     context: makeContext(gl, hl),

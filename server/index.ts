@@ -96,7 +96,9 @@ app.get('/api/video/:id', async (req, res) => {
 app.get('/api/channel/:id', async (req, res) => {
   try {
     const { gl, hl } = getLocale(req);
-    const channel = await getChannelDetails(req.params.id, gl, hl);
+    const refresh = req.query.refresh === '1';
+    const channel = await getChannelDetails(req.params.id, gl, hl, { refresh });
+    if (refresh) res.setHeader('Cache-Control', 'no-store');
     res.json(channel);
   } catch (err: any) {
     console.error('[API /channel]', err?.message);
