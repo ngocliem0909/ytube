@@ -827,7 +827,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           }
           // Keep user & playlists logged in cleanly without a jarring error box
           setGoogleSyncError(null);
-          showToast('Chạm "Làm mới phiên Google" để gia hạn kết nối YouTube');
+          if (googleAuthRef.current.user?.email) {
+            setSyncingGoogle(false);
+            signInWithGoogle();
+            return;
+          }
+          showToast('Vui lòng đăng nhập lại Google để đồng bộ YouTube');
         } else {
           setGoogleSyncError(err?.message || 'Không thể kết nối tới Google API');
           showToast(`Lỗi kết nối Google: ${err?.message || 'Không xác định'}`);
@@ -956,7 +961,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     ): Promise<PlaylistItem | null> => {
       const token = await ensureValidGoogleToken();
       if (!token) {
-        showToast('Vui lòng chạm "Làm mới phiên Google" để tạo playlist trên YouTube');
+        if (googleAuthRef.current.user?.email) {
+          showToast('Đang xác thực lại Google để tạo playlist...');
+          signInWithGoogle();
+        } else {
+          showToast('Vui lòng đăng nhập Google để tạo playlist trên YouTube');
+        }
         return null;
       }
       try {
@@ -983,7 +993,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         return null;
       }
     },
-    [ensureValidGoogleToken, showToast]
+    [ensureValidGoogleToken, signInWithGoogle, showToast]
   );
 
   const updateGooglePlaylistCount = useCallback((playlistId: string, playableCount: number) => {
@@ -998,7 +1008,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     async (playlistId: string, video: VideoItem): Promise<boolean> => {
       const token = await ensureValidGoogleToken();
       if (!token) {
-        showToast('Vui lòng chạm "Làm mới phiên Google" để thêm bài vào YouTube');
+        if (googleAuthRef.current.user?.email) {
+          showToast('Đang xác thực lại Google để thêm bài...');
+          signInWithGoogle();
+        } else {
+          showToast('Vui lòng đăng nhập Google để thêm bài vào YouTube');
+        }
         return false;
       }
       try {
@@ -1024,14 +1039,19 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         return false;
       }
     },
-    [ensureValidGoogleToken, googlePlaylists, showToast]
+    [ensureValidGoogleToken, googlePlaylists, signInWithGoogle, showToast]
   );
 
   const removeVideoFromGooglePlaylist = useCallback(
     async (playlistId: string, video: VideoItem): Promise<boolean> => {
       const token = await ensureValidGoogleToken();
       if (!token) {
-        showToast('Vui lòng chạm "Gia hạn phiên Google" để xóa video khỏi YouTube');
+        if (googleAuthRef.current.user?.email) {
+          showToast('Đang xác thực lại Google để xóa video...');
+          signInWithGoogle();
+        } else {
+          showToast('Vui lòng đăng nhập Google để xóa video khỏi YouTube');
+        }
         return false;
       }
       try {
@@ -1061,14 +1081,19 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         return false;
       }
     },
-    [ensureValidGoogleToken, showToast]
+    [ensureValidGoogleToken, signInWithGoogle, showToast]
   );
 
   const deleteGoogleYouTubePlaylist = useCallback(
     async (playlistId: string): Promise<boolean> => {
       const token = await ensureValidGoogleToken();
       if (!token) {
-        showToast('Vui lòng chạm "Gia hạn phiên Google" để xóa playlist trên YouTube');
+        if (googleAuthRef.current.user?.email) {
+          showToast('Đang xác thực lại Google để xóa playlist...');
+          signInWithGoogle();
+        } else {
+          showToast('Vui lòng đăng nhập Google để xóa playlist trên YouTube');
+        }
         return false;
       }
       try {
@@ -1087,7 +1112,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         return false;
       }
     },
-    [ensureValidGoogleToken, showToast]
+    [ensureValidGoogleToken, signInWithGoogle, showToast]
   );
 
   const setActiveTab = useCallback((tab: MainTab) => {

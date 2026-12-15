@@ -69,7 +69,7 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({ featuredPlaylists 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!name.trim()) return;
-    if (isGoogleTokenValid && createOnYouTube) {
+    if ((isGoogleTokenValid || googleUser) && createOnYouTube) {
       setCreatingRemote(true);
       try {
         await createGoogleYouTubePlaylist(name, desc, privacy);
@@ -201,7 +201,7 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({ featuredPlaylists 
             className="w-full h-10 px-3.5 rounded-xl bg-white/[0.06] border border-white/10 text-sm text-white placeholder-[#7c8190] focus:outline-none focus:border-[#1d9bf0]"
           />
 
-          {isGoogleTokenValid && (
+          {(isGoogleTokenValid || googleUser) && (
             <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
               <label className="flex items-center gap-2 text-xs text-[#d4d8e4] cursor-pointer">
                 <input

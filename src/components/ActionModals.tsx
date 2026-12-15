@@ -203,7 +203,7 @@ export const SaveToPlaylistModal: React.FC = () => {
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newName.trim()) return;
-    if (isGoogleTokenValid) {
+    if (isGoogleTokenValid || googleUser) {
       await createGoogleYouTubePlaylist(newName, '', 'private', saveModalVideo);
     } else {
       createPlaylist(newName, '', saveModalVideo);

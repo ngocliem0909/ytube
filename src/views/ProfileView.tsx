@@ -288,16 +288,6 @@ export const ProfileView: React.FC = () => {
                 <span>{syncingGoogle ? 'Đang đồng bộ...' : 'Đồng bộ YouTube ngay'}</span>
               </button>
 
-              {!isGoogleTokenValid && (
-                <button
-                  onClick={() => signInWithGoogle()}
-                  className="flex items-center gap-2 px-4 py-2 rounded-full bg-white text-[#11131b] text-xs font-bold hover:bg-white/95 cursor-pointer active:scale-95 transition"
-                >
-                  <GoogleGIcon className="w-4 h-4" />
-                  <span>Gia hạn phiên Google</span>
-                </button>
-              )}
-
               <button
                 onClick={signOutGoogle}
                 className="flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-white/[0.07] hover:bg-[#ee272b]/20 text-xs font-semibold text-[#c7cbd6] hover:text-[#ff7c80] cursor-pointer transition"
