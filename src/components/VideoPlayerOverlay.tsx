@@ -151,12 +151,22 @@ export const VideoPlayerOverlay: React.FC = () => {
   const [dragY, setDragY] = useState(0);
   const [isDragging, setIsDragging] = useState(false);
   const [controlsUnlocked, setControlsUnlocked] = useState(false);
+  const [audioSwipeY, setAudioSwipeY] = useState(0);
+  const [isAudioSwiping, setIsAudioSwiping] = useState(false);
 
   const wakeLockRef = useRef<any>(null);
   const lastDimTapRef = useRef<number>(0);
 
   const overlayScrollRef = useRef<HTMLDivElement | null>(null);
   const videoGestureRef = useRef<HTMLDivElement | null>(null);
+  const audioGestureRef = useRef<HTMLDivElement | null>(null);
+  const audioSwipeRef = useRef({
+    active: false,
+    locked: false,
+    startX: 0,
+    startY: 0,
+    lastDy: 0,
+  });
   const unlockTimerRef = useRef<number | null>(null);
   const dragStateRef = useRef<{
     active: boolean;
@@ -187,6 +197,7 @@ export const VideoPlayerOverlay: React.FC = () => {
   const activeVideoRef = useRef<VideoItem | null>(activeVideo);
   const playNextRef = useRef(playNext);
   const playPrevRef = useRef(playPrev);
+  const handleSkipNextRef = useRef<() => void>(() => {});
   const autoplayRef = useRef(settings.autoplay);
   const bgPlaybackRef = useRef(settings.backgroundPlayback);
   const recordRef = useRef(recordWatchProgress);
@@ -802,6 +813,88 @@ export const VideoPlayerOverlay: React.FC = () => {
       playNext();
     }
   };
+  handleSkipNextRef.current = handleSkipNext;
+
+  // Reset audio swipe visual state on track change or closing audio mode
+  useEffect(() => {
+    setAudioSwipeY(0);
+    setIsAudioSwiping(false);
+  }, [activeVideo?.id, audioMode]);
+
+  // Vertical swipe up/down in Audio Mode to switch next/previous track
+  useEffect(() => {
+    if (!activeVideo || playerMinimized || !audioMode || oledDimMode || audioQueueOpen) return;
+    const el = audioGestureRef.current;
+    if (!el) return;
+
+    const onTouchStart = (e: TouchEvent) => {
+      if (e.touches.length !== 1) return;
+      const target = e.target as HTMLElement | null;
+      if (target?.closest?.('button, input, a')) return;
+      const t = e.touches[0];
+      audioSwipeRef.current = {
+        active: true,
+        locked: false,
+        startX: t.clientX,
+        startY: t.clientY,
+        lastDy: 0,
+      };
+    };
+
+    const onTouchMove = (e: TouchEvent) => {
+      const st = audioSwipeRef.current;
+      if (!st.active || e.touches.length !== 1) return;
+      const t = e.touches[0];
+      const dx = t.clientX - st.startX;
+      const dy = t.clientY - st.startY;
+
+      if (!st.locked) {
+        if (Math.abs(dy) > 8 && Math.abs(dy) > Math.abs(dx) * 1.1) {
+          st.locked = true;
+          setIsAudioSwiping(true);
+        } else if (Math.abs(dx) > 16) {
+          st.active = false;
+          return;
+        } else {
+          return;
+        }
+      }
+
+      e.preventDefault();
+      const clamped = Math.max(-120, Math.min(120, dy));
+      st.lastDy = clamped;
+      setAudioSwipeY(clamped);
+    };
+
+    const onTouchEnd = () => {
+      const st = audioSwipeRef.current;
+      if (!st.active) return;
+      const dy = st.lastDy;
+      st.active = false;
+      st.locked = false;
+      st.lastDy = 0;
+      setIsAudioSwiping(false);
+      setAudioSwipeY(0);
+
+      if (dy <= -55) {
+        handleSkipNextRef.current();
+      } else if (dy >= 55) {
+        playPrevRef.current();
+      }
+    };
+
+    el.addEventListener('touchstart', onTouchStart, { passive: true });
+    el.addEventListener('touchmove', onTouchMove, { passive: false });
+    el.addEventListener('touchend', onTouchEnd, { passive: true });
+    el.addEventListener('touchcancel', onTouchEnd, { passive: true });
+
+    return () => {
+      el.removeEventListener('touchstart', onTouchStart);
+      el.removeEventListener('touchmove', onTouchMove);
+      el.removeEventListener('touchend', onTouchEnd);
+      el.removeEventListener('touchcancel', onTouchEnd);
+    };
+  }, [activeVideo?.id, playerMinimized, audioMode, oledDimMode, audioQueueOpen]);
 
   const togglePlayPause = () => {
     const p = playerRef.current;
@@ -1544,24 +1637,61 @@ export const VideoPlayerOverlay: React.FC = () => {
           </div>
 
           {/* Main Audio Player Body */}
-          <div className="relative z-10 flex-1 flex flex-col items-center justify-center px-6 max-w-md w-full mx-auto gap-5">
-            {/* Album Cover Art */}
-            <div className="w-full max-w-[300px] aspect-square rounded-3xl overflow-hidden shadow-2xl shadow-black/70 ring-1 ring-white/15 bg-[#151722] relative">
-              <img src={v.thumbnail} alt={v.title} className="w-full h-full object-cover" />
-              {isPlaying && (
-                <div className="absolute bottom-3 right-3 px-2.5 py-1 rounded-full bg-black/70 backdrop-blur-md text-[11px] font-semibold text-[#38a8ff] flex items-center gap-1.5">
-                  <span className="w-2 h-2 rounded-full bg-[#38a8ff] animate-pulse" />
-                  Đang phát
-                </div>
-              )}
-            </div>
+          <div
+            ref={audioGestureRef}
+            className="relative z-10 flex-1 flex flex-col items-center justify-center px-6 max-w-md w-full mx-auto gap-5"
+          >
+            {/* Album Cover Art & Title (swipe up/down to switch track) */}
+            <div
+              className="w-full flex flex-col items-center gap-5 touch-none select-none"
+              style={{
+                transform: audioSwipeY !== 0 ? `translateY(${audioSwipeY * 0.45}px)` : undefined,
+                opacity: audioSwipeY !== 0 ? Math.max(0.65, 1 - Math.abs(audioSwipeY) / 260) : 1,
+                transition: isAudioSwiping
+                  ? 'none'
+                  : 'transform 220ms cubic-bezier(0.22, 1, 0.36, 1), opacity 200ms ease',
+              }}
+            >
+              <div className="w-full max-w-[300px] aspect-square rounded-3xl overflow-hidden shadow-2xl shadow-black/70 ring-1 ring-white/15 bg-[#151722] relative">
+                <img src={v.thumbnail} alt={v.title} className="w-full h-full object-cover" />
+                {isPlaying && (
+                  <div className="absolute bottom-3 right-3 px-2.5 py-1 rounded-full bg-black/70 backdrop-blur-md text-[11px] font-semibold text-[#38a8ff] flex items-center gap-1.5">
+                    <span className="w-2 h-2 rounded-full bg-[#38a8ff] animate-pulse" />
+                    Đang phát
+                  </div>
+                )}
+                {Math.abs(audioSwipeY) > 14 && (
+                  <div
+                    className={`absolute inset-x-0 ${
+                      audioSwipeY < 0 ? 'top-3' : 'bottom-3'
+                    } flex justify-center pointer-events-none`}
+                  >
+                    <span
+                      className={`px-3 py-1 rounded-full backdrop-blur-md border text-[11.5px] font-semibold shadow-lg ${
+                        Math.abs(audioSwipeY) >= 55
+                          ? 'bg-[#1d9bf0]/90 border-white/25 text-white'
+                          : 'bg-black/75 border-white/15 text-[#d4d8e4]'
+                      }`}
+                    >
+                      {audioSwipeY < 0
+                        ? audioSwipeY <= -55
+                          ? '↑ Thả để qua bài sau'
+                          : '↑ Vuốt lên: Bài sau'
+                        : audioSwipeY >= 55
+                        ? '↓ Thả để về bài trước'
+                        : '↓ Vuốt xuống: Bài trước'}
+                    </span>
+                  </div>
+                )}
+              </div>
 
-            {/* Title & Channel */}
-            <div className="w-full text-center space-y-1">
-              <h2 className="text-[17px] font-bold text-white line-clamp-2 leading-snug">
-                {v.title}
-              </h2>
-              <p className="text-sm text-[#9ba0ae] truncate">{v.channelName}</p>
+              {/* Title & Channel */}
+              <div className="w-full text-center space-y-1">
+                <h2 className="text-[17px] font-bold text-white line-clamp-2 leading-snug">
+                  {v.title}
+                </h2>
+                <p className="text-sm text-[#9ba0ae] truncate">{v.channelName}</p>
+              </div>
             </div>
 
             {/* Live Interactive Scrubber */}
