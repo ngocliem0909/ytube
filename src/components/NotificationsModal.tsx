@@ -23,7 +23,7 @@ export const NotificationsModal: React.FC = () => {
         onClick={(e) => e.stopPropagation()}
         className="w-full max-w-md h-full bg-[#11131b] border-l border-white/[0.08] flex flex-col shadow-2xl"
       >
-        <div className="flex items-center justify-between px-4 pt-[calc(env(safe-area-inset-top,0px)+14px)] pb-3 border-b border-white/[0.07] bg-[#11131b] shrink-0">
+        <div className="flex items-center justify-between px-4 pt-[calc(env(safe-area-inset-top,0px)+14px)] pb-3 border-b border-white/[0.07] bg-[#0b0c10] shrink-0">
           <div className="flex items-center gap-2">
             <Bell className="w-5 h-5 text-[#1d9bf0]" />
             <h2 className="text-base font-bold text-white">Thông báo</h2>

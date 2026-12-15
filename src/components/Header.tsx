@@ -60,6 +60,11 @@ export const Header: React.FC = () => {
 
   return (
     <>
+      {/* Solid status-bar + 12px top edge shield so iOS 26 WebKit suppresses its progressive top blur scrim */}
+      <div
+        className="lg:hidden fixed top-0 inset-x-0 ios-top-shield z-40 pointer-events-none"
+        aria-hidden="true"
+      />
       <header className="relative lg:sticky lg:top-0 z-30 bg-[#0b0c10] border-b border-white/[0.06] safe-top-header">
       <div className="max-w-7xl mx-auto px-4 h-14 flex items-center justify-between gap-4">
         <YTubeLogo onClick={goHome} />
