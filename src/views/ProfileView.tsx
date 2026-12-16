@@ -256,7 +256,7 @@ export const ProfileView: React.FC = () => {
               </p>
               {(/not been used|disabled|accessNotConfigured/i.test(googleSyncError) && (
                 <a
-                  href="https://console.cloud.google.com/apis/library/youtube.googleapis.com?project=1005270572984"
+                  href="https://console.cloud.google.com/apis/library/youtube.googleapis.com?project=671513124477"
                   target="_blank"
                   rel="noopener noreferrer"
                   className="inline-block mt-1 text-xs font-semibold text-[#38a8ff] underline"

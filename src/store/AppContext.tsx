@@ -552,7 +552,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     showToast('Đã hủy liên kết kênh YouTube');
   }, [showToast]);
 
-  const effectiveGoogleClientId = (settings.googleClientId || getDefaultGoogleClientId()).trim();
+  const legacyClientId = '1005270572984-5v6icato6m19qu3fs8ur7umh9a3mfp6e.apps.googleusercontent.com';
+  const storedClientId =
+    settings.googleClientId && settings.googleClientId.trim() !== legacyClientId
+      ? settings.googleClientId
+      : '';
+  const effectiveGoogleClientId = (storedClientId || getDefaultGoogleClientId()).trim();
   const isGoogleTokenValid = Boolean(
     googleAuth.accessToken && googleAuth.expiresAt > Date.now() + 30_000
   );

@@ -11,7 +11,7 @@ export const GOOGLE_OAUTH_SCOPES = [
 ].join(' ');
 
 const BUILTIN_GOOGLE_CLIENT_ID =
-  '1005270572984-5v6icato6m19qu3fs8ur7umh9a3mfp6e.apps.googleusercontent.com';
+  '671513124477-fu8ooq6tal6rokbr4muqii646200cl06.apps.googleusercontent.com';
 
 export function getDefaultGoogleClientId(): string {
   return (import.meta.env.VITE_GOOGLE_CLIENT_ID || BUILTIN_GOOGLE_CLIENT_ID).trim();
