@@ -168,6 +168,17 @@ const AppShell: React.FC = () => {
           }`}
         >
           {renderContent()}
+          <footer className="mt-8 pt-4 border-t border-white/[0.06] flex flex-wrap items-center justify-between gap-2 text-[11.5px] text-[#7c8190]">
+            <span>YTube — Xem video &amp; nghe nhạc trực tuyến</span>
+            <div className="flex items-center gap-4">
+              <a href="/privacy.html" className="hover:text-[#38a8ff] transition">
+                Chính sách bảo mật (Privacy Policy)
+              </a>
+              <a href="/terms.html" className="hover:text-[#38a8ff] transition">
+                Điều khoản sử dụng (Terms)
+              </a>
+            </div>
+          </footer>
         </main>
       </div>
 
