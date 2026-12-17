@@ -637,10 +637,10 @@ export const ProfileView: React.FC = () => {
             </div>
             <button
               onClick={async () => {
-                const shareUrl = 'https://ytube-app.pages.dev/';
+                const shareUrl = 'https://ytube.n8nauto.io.vn/';
                 const shareTitle = 'YTube — Xem Video & Nghe Nhạc Nền Trực Tuyến';
                 const shareText = [
-                  'YTube (ytube-app.pages.dev) là ứng dụng web xem video và nghe nhạc trực tuyến tối ưu hóa trải nghiệm trên di động với các tính năng nổi bật:',
+                  'YTube (ytube.n8nauto.io.vn) là ứng dụng web xem video và nghe nhạc trực tuyến tối ưu hóa trải nghiệm trên di động với các tính năng nổi bật:',
                   '• Khám phá nội dung đa dạng: Theo dõi video thịnh hành, livestream, quản lý kênh đăng ký và lưu trữ lịch sử xem trực quan.',
                   '• Đồng bộ hóa thông minh: Kết nối trực tiếp tài khoản Google hoặc nhập link/@handle để đồng bộ toàn bộ Playlist từ YouTube về nền tảng chỉ với một chạm.',
                   '• Chế độ nghe nhạc nền chuyên biệt: Cho phép tắt hình để nghe âm thanh mượt mà, tích hợp các tiện ích như Tối OLED (tiết kiệm pin & bảo vệ mắt), hẹn giờ tắt, điều chỉnh tốc độ phát và quản lý hàng chờ linh hoạt.',
