@@ -69,7 +69,7 @@
         color: #cbd5e1;
         font-size: 14.5px;
       }
-      ul {
+      ul, ol {
         padding-left: 20px;
       }
       a {
@@ -96,7 +96,7 @@
         <p class="muted">
           Application: <strong>YTube (LT Family)</strong> (<a href="https://ytube.n8nauto.io.vn/">https://ytube.n8nauto.io.vn/</a>) •
           Contact: <a href="mailto:ngocliem0909@gmail.com">ngocliem0909@gmail.com</a> •
-          Last updated: December 16, 2026
+          Last updated: December 20, 2026
         </p>
 
         <h2>1. Overview &amp; Purpose</h2>
@@ -118,16 +118,26 @@
 
         <h2>3. How We Use Google User Data</h2>
         <ul>
-          <li>Display your personal YouTube playlists, subscriptions, and liked videos inside YTube.</li>
-          <li>Allow you to create playlists, add videos, or remove videos/playlists on your YouTube account at your explicit command.</li>
-          <li>Maintain your sign-in session and synced library smoothly across Safari and iOS Home Screen Web App.</li>
+          <li>Display your personal YouTube playlists (including private playlists), subscribed channels, and liked videos inside YTube.</li>
+          <li>Allow you to create playlists, add videos, or remove videos/playlists on your YouTube account strictly at your explicit command.</li>
+          <li>Maintain your sign-in session and synced library smoothly across Safari and iOS Home Screen Web App (PWA).</li>
         </ul>
+
+        <h2>4. Third-Party Sharing, Transfer &amp; Subprocessors</h2>
         <p>
-          We do <strong>not</strong> sell, rent, trade, or transfer your Google user data to third parties, data brokers,
-          or advertising networks. We do <strong>not</strong> use Google user data for targeted advertising or training AI/ML models.
+          We do <strong>not</strong> sell, rent, trade, share, or transfer your Google user data (whether raw, aggregated,
+          or anonymized) to third parties, data brokers, resellers, advertising networks, market research services,
+          credit-worthiness/lending services, or external AI/ML providers. We do <strong>not</strong> use Google user data
+          for targeted or personalized advertising, or to develop, improve, or train generalized AI/ML models.
+        </p>
+        <p>
+          <strong>Infrastructure &amp; Hosting Subprocessor:</strong> YTube is hosted on <strong>Cloudflare, Inc.</strong>
+          (Cloudflare Pages, Pages Functions, and Workers KV). Cloudflare acts solely as our infrastructure and temporary
+          session-sync storage provider under HTTPS/TLS and does not use your Google user data for its own purposes.
+          No other subprocessors or external analytics/tracking services receive your Google user data.
         </p>
 
-        <h2>4. Google API Services User Data Policy (Limited Use)</h2>
+        <h2>5. Google API Services User Data Policy (Limited Use)</h2>
         <p>
           YTube's use and transfer to any other app of information received from Google APIs will adhere to the
           <a href="https://developers.google.com/terms/api-services-user-data-policy" target="_blank" rel="noopener noreferrer">
@@ -135,14 +145,21 @@
           </a>, including the Limited Use requirements.
         </p>
 
-        <h2>5. Data Storage, Security &amp; Retention</h2>
+        <h2>6. Data Protection, Security Safeguards, Retention &amp; Deletion</h2>
         <ul>
-          <li>Your preferences, watch history, and cached playlists are stored locally in your browser (<code>localStorage</code>).</li>
-          <li>When you sign in with Google, your active OAuth session metadata and synced playlist index are encrypted in transit over HTTPS and temporarily stored in Cloudflare Workers KV solely to keep your browser and PWA synchronized for up to 30 days.</li>
-          <li>You can sign out at any time using <strong>"Đăng xuất Google"</strong> in the Profile tab, revoke YTube's access in your <a href="https://myaccount.google.com/permissions" target="_blank" rel="noopener noreferrer">Google Account Permissions</a>, or email <a href="mailto:ngocliem0909@gmail.com">ngocliem0909@gmail.com</a> to request complete deletion of any synced session data.</li>
+          <li><strong>Technical &amp; Organizational Safeguards:</strong> All communication between your browser, YTube, Cloudflare, and Google APIs is encrypted in transit using HTTPS/TLS. Temporary sync records stored in Cloudflare Workers KV are encrypted at rest by Cloudflare, protected with strict per-session randomly generated bearer tokens, verified against Google's official OAuth token endpoints, served with <code>Cache-Control: no-store</code>, and restricted to the project administrator only.</li>
+          <li><strong>Local Browser Storage:</strong> Your app preferences, watch history, active Google session state, and cached playlists are stored locally in your browser (<code>localStorage</code>) until you sign out or clear browser storage.</li>
+          <li><strong>Retention Timeline:</strong> OAuth access tokens expire within 1 hour. Temporary session metadata and synced playlist index stored in Cloudflare Workers KV automatically expire and are permanently deleted after at most <strong>30 days</strong> (TTL = 30 days).</li>
+          <li><strong>Revoking Access &amp; Deleting Data:</strong>
+            <ol>
+              <li>Click <strong>"Đăng xuất Google"</strong> in the Profile (<em>Tôi</em>) tab to immediately clear your local Google session and revoke your browser's sync bridge token.</li>
+              <li>Revoke YTube's OAuth permission at any time from your <a href="https://myaccount.google.com/permissions" target="_blank" rel="noopener noreferrer">Google Account Permissions</a> page.</li>
+              <li>Email <a href="mailto:ngocliem0909@gmail.com">ngocliem0909@gmail.com</a> to request immediate deletion of all synced session records stored in Cloudflare Workers KV; requests are fulfilled within 48 hours.</li>
+            </ol>
+          </li>
         </ul>
 
-        <h2>6. Third-Party Services</h2>
+        <h2>7. Third-Party Services &amp; YouTube Terms</h2>
         <p>
           YTube embeds official YouTube playback via the YouTube IFrame Player API and queries YouTube Data API v3.
           Usage of YouTube content is subject to the <a href="https://www.youtube.com/t/terms" target="_blank" rel="noopener noreferrer">YouTube Terms of Service</a> and
