@@ -57,11 +57,13 @@ function setCache<T>(key: string, data: T, ttl = CACHE_TTL_MS): void {
   cache.set(key, { data, expiresAt: Date.now() + ttl });
 }
 
+const YT_CLIENT_VERSION = '2.20261222.00.00';
+
 function makeContext(gl = 'VN', hl = 'vi') {
   return {
     client: {
       clientName: 'WEB',
-      clientVersion: '2.20250201.00.00',
+      clientVersion: YT_CLIENT_VERSION,
       hl,
       gl,
       utcOffsetMinutes: 420,
@@ -76,6 +78,10 @@ async function innertubePost(endpoint: string, body: Record<string, unknown>) {
       'Content-Type': 'application/json',
       'User-Agent': USER_AGENT,
       'Accept-Language': 'vi-VN,vi;q=0.9,en;q=0.8',
+      'Origin': 'https://www.youtube.com',
+      'Referer': 'https://www.youtube.com/',
+      'X-YouTube-Client-Name': '1',
+      'X-YouTube-Client-Version': YT_CLIENT_VERSION,
     },
     body: JSON.stringify(body),
   });
@@ -83,6 +89,81 @@ async function innertubePost(endpoint: string, body: Record<string, unknown>) {
     throw new Error(`YouTube InnerTube ${endpoint} HTTP ${res.status}`);
   }
   return res.json();
+}
+
+function extractYtInitialData(html: string): any | null {
+  const markers = ['var ytInitialData = ', 'window["ytInitialData"] = ', 'ytInitialData = '];
+  for (const marker of markers) {
+    const idx = html.indexOf(marker);
+    if (idx === -1) continue;
+    const jsonStart = html.indexOf('{', idx + marker.length);
+    if (jsonStart === -1) continue;
+    const scriptEnd = html.indexOf('</script>', jsonStart);
+    if (scriptEnd !== -1) {
+      let end = scriptEnd;
+      while (end > jsonStart && /\s|;/.test(html[end - 1])) end--;
+      try {
+        return JSON.parse(html.slice(jsonStart, end));
+      } catch {
+        // Fall through to balanced-brace scanner if script boundary parse fails
+      }
+    }
+    let depth = 0;
+    let inString = false;
+    let escaped = false;
+    for (let i = jsonStart; i < html.length; i++) {
+      const ch = html[i];
+      if (escaped) {
+        escaped = false;
+        continue;
+      }
+      if (inString) {
+        if (ch === '\\') escaped = true;
+        else if (ch === '"') inString = false;
+        continue;
+      }
+      if (ch === '"') {
+        inString = true;
+      } else if (ch === '{') {
+        depth++;
+      } else if (ch === '}') {
+        depth--;
+        if (depth === 0) {
+          return JSON.parse(html.slice(jsonStart, i + 1));
+        }
+      }
+    }
+  }
+  return null;
+}
+
+async function fetchSearchHtml(
+  query: string,
+  sp: string | undefined,
+  gl: string,
+  hl: string
+): Promise<any> {
+  const spPart = sp ? `&sp=${sp}` : '';
+  const url = `https://www.youtube.com/results?search_query=${encodeURIComponent(
+    query
+  )}&hl=${encodeURIComponent(hl)}&gl=${encodeURIComponent(gl)}${spPart}`;
+  const res = await fetch(url, {
+    headers: {
+      'User-Agent': USER_AGENT,
+      'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+      'Accept-Language': hl === 'vi' ? 'vi-VN,vi;q=0.9,en;q=0.8' : 'en-US,en;q=0.9',
+      'Cookie': `CONSENT=YES+cb; PREF=f4=4000000&hl=${encodeURIComponent(hl)}&gl=${encodeURIComponent(gl)}`,
+    },
+  });
+  if (!res.ok) {
+    throw new Error(`YouTube search HTML HTTP ${res.status}`);
+  }
+  const html = await res.text();
+  const data = extractYtInitialData(html);
+  if (!data) {
+    throw new Error('Không phân tích được dữ liệu tìm kiếm YouTube');
+  }
+  return data;
 }
 
 function textFrom(obj: any): string {
@@ -350,10 +431,20 @@ export async function searchYouTube(
     query,
   };
   if (paramsMap[type]) {
-    payload.params = paramsMap[type];
+    payload.params = decodeURIComponent(paramsMap[type]);
   }
 
-  const data = await innertubePost('search', payload);
+  let data: any;
+  try {
+    // Primary: YouTube HTML search results page (works reliably from Cloudflare edge IPs where youtubei/v1/search returns 403)
+    data = await fetchSearchHtml(query, paramsMap[type], gl, hl);
+  } catch (htmlErr) {
+    try {
+      data = await innertubePost('search', payload);
+    } catch {
+      throw htmlErr;
+    }
+  }
   const sections =
     data.contents?.twoColumnSearchResultsRenderer?.primaryContents?.sectionListRenderer?.contents || [];
 
@@ -421,13 +512,27 @@ export async function searchYouTube(
 
 export async function getSuggestions(query: string, gl = 'VN', hl = 'vi'): Promise<string[]> {
   if (!query.trim()) return [];
-  const url = `https://suggestqueries.google.com/complete/search?client=firefox&ds=yt&hl=${encodeURIComponent(
-    hl
-  )}&gl=${encodeURIComponent(gl)}&q=${encodeURIComponent(query)}`;
-  const res = await fetch(url, { headers: { 'User-Agent': USER_AGENT } });
-  if (!res.ok) return [];
-  const data = await res.json();
-  return Array.isArray(data?.[1]) ? data[1].slice(0, 8) : [];
+  const endpoints = [
+    `https://suggestqueries-clients6.youtube.com/complete/search?client=firefox&ds=yt&hl=${encodeURIComponent(
+      hl
+    )}&gl=${encodeURIComponent(gl)}&q=${encodeURIComponent(query)}`,
+    `https://suggestqueries.google.com/complete/search?client=firefox&ds=yt&hl=${encodeURIComponent(
+      hl
+    )}&gl=${encodeURIComponent(gl)}&q=${encodeURIComponent(query)}`,
+  ];
+  for (const url of endpoints) {
+    try {
+      const res = await fetch(url, { headers: { 'User-Agent': USER_AGENT } });
+      if (!res.ok) continue;
+      const data = await res.json();
+      if (Array.isArray(data?.[1]) && data[1].length > 0) {
+        return data[1].slice(0, 8);
+      }
+    } catch {
+      // try next suggest endpoint
+    }
+  }
+  return [];
 }
 
 export async function getVideoDetails(videoId: string, gl = 'VN', hl = 'vi') {

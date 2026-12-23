@@ -55,10 +55,45 @@ export const api = {
       `/api/search?q=${encodeURIComponent(query)}&type=${encodeURIComponent(type)}&region=${region}`
     );
   },
-  suggest(query: string, region: 'VN' | 'US' = 'VN') {
-    return fetchJson<{ suggestions: string[] }>(
+  async suggest(query: string, region: 'VN' | 'US' = 'VN') {
+    const res = await fetchJson<{ suggestions: string[] }>(
       `/api/suggest?q=${encodeURIComponent(query)}&region=${region}`
-    );
+    ).catch(() => ({ suggestions: [] as string[] }));
+    if (res.suggestions.length > 0 || typeof document === 'undefined') {
+      return res;
+    }
+    // Browser JSONP fallback if edge worker suggestion endpoint is rate-limited
+    const hl = region === 'US' ? 'en' : 'vi';
+    const gl = region === 'US' ? 'US' : 'VN';
+    return new Promise<{ suggestions: string[] }>((resolve) => {
+      const cbName = `__ytSuggestCb_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+      const script = document.createElement('script');
+      const cleanup = () => {
+        delete (window as any)[cbName];
+        script.remove();
+      };
+      const timer = window.setTimeout(() => {
+        cleanup();
+        resolve({ suggestions: [] });
+      }, 2500);
+      (window as any)[cbName] = (payload: any) => {
+        window.clearTimeout(timer);
+        cleanup();
+        const items = Array.isArray(payload?.[1])
+          ? payload[1].map((item: any) => (Array.isArray(item) ? String(item[0] || '') : String(item || ''))).filter(Boolean).slice(0, 8)
+          : [];
+        resolve({ suggestions: items });
+      };
+      script.src = `https://suggestqueries.google.com/complete/search?client=youtube&ds=yt&hl=${hl}&gl=${gl}&q=${encodeURIComponent(
+        query
+      )}&callback=${cbName}`;
+      script.onerror = () => {
+        window.clearTimeout(timer);
+        cleanup();
+        resolve({ suggestions: [] });
+      };
+      document.head.appendChild(script);
+    });
   },
   getVideo(id: string, region: 'VN' | 'US' = 'VN') {
     return fetchJson<VideoDetail>(`/api/video/${encodeURIComponent(id)}?region=${region}`);
